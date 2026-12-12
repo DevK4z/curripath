@@ -1,0 +1,43 @@
+code,name,credits,prereqs,coreqs,parity,elective_group,elective_required,skills,recommended_term
+PHI1006,Triết học Mác - Lênin,3,,,odd,,,critical_thinking,1
+VJU1001,Tiếng Nhật cơ bản 1,5,,,odd,,,japanese;communication,1
+VJU2002,Giải tích 1,4,,,odd,,,math;calculus,1
+VJU2003,Đại số tuyến tính,3,,,odd,,,math;linear_algebra,1
+MJM1001,Nhập môn Cơ điện tử và Monozukuri,3,,,odd,,,mechatronics;manufacturing,1
+MJM1002,Hình họa và Vẽ kỹ thuật CAD,3,,,odd,,,cad;mechanical_design,1
+PEC1008,Kinh tế chính trị Mác - Lênin,2,PHI1006,,even,,,economics,2
+VJU1002,Tiếng Nhật cơ bản 2,4,VJU1001,,even,,,japanese,2
+VJU2007,Giải tích 2 và Phương trình vi phân,3,VJU2002,,even,,,math;differential_eq,2
+VJU2005,Vật lý đại cương (Cơ - Điện),4,VJU2002,,even,,,physics;mechanics;electronics,2
+MJM1003,Lập trình kỹ thuật C/Python,3,,,even,,,c_cpp;python;programming,2
+MJM2001,Cơ học lý thuyết,3,VJU2002,VJU2005,even,,,mechanics;dynamics,2
+VJU2004,Xác suất thống kê kỹ thuật,3,VJU2002;VJU2003,,odd,,,probability;statistics,3
+MJM2002,Sức bền vật liệu,3,MJM2001,,odd,,,materials;mechanical_design,3
+MJM2003,Kỹ thuật Điện - Điện tử cơ sở,4,VJU2005,,odd,,,circuits;electronics,3
+MJM2004,Kỹ thuật số và Vi điều khiển,3,MJM1003,MJM2003,odd,,,microcontrollers;embedded;c_cpp,3
+MJM2005,Nguyên lý máy và Chi tiết máy,3,MJM1002;MJM2001,,odd,,,mechanical_design;cad,3
+HIS1001,Lịch sử Đảng Cộng sản Việt Nam,2,PEC1008,,odd,,,humanities,3
+MJM3001,Lý thuyết điều khiển tự động,4,VJU2007;MJM2003,,even,,,control_theory;matlab,4
+MJM3002,Cảm biến và Kỹ thuật đo lường,3,MJM2003;VJU2004,,even,,,sensors;instrumentation,4
+MJM3003,Hệ thống truyền động điện - thủy lực,3,MJM2003;MJM2005,,even,,,actuators;mechatronics,4
+MJM3004,Công nghệ chế tạo cơ khí CNC,3,MJM1002;MJM2002,,even,,,cnc;manufacturing,4
+MJM3005,Thực hành Cơ điện tử 1,2,MJM2004,MJM3002,even,,,embedded;sensors;hardware,4
+POL1001,Tư tưởng Hồ Chí Minh,2,HIS1001,,even,,,humanities,4
+MJM3010,Kỹ thuật Robot công nghiệp,4,MJM2001;MJM3001,,odd,,,robotics;kinematics;control_theory,5
+MJM3011,PLC và Tự động hóa nhà máy,3,MJM2004;MJM3001,,odd,,,plc;industrial_automation,5
+MJM3012,Xử lý tín hiệu số (DSP),3,VJU2007;MJM1003,,odd,,,signal_processing;matlab,5
+MJM3013,Quản trị sản xuất tinh gọn (Lean/Kaizen),3,MJM1001;VJU2004,,odd,,,lean_manufacturing;quality_control,5
+MJM3014,Thiết kế hệ thống nhúng thời gian thực,3,MJM2004;MJM3005,,odd,,,rtos;embedded;c_cpp,5
+MJM4001,Thị giác máy cho Robot,3,MJM1003;MJM3012,,even,,,computer_vision;python;robotics,6
+MJM4002,Học máy ứng dụng trong Cơ điện tử,3,MJM1003;VJU2004;MJM3001,,even,,,ml;python;predictive_maintenance,6
+MJM4003,Đồ án Thiết kế hệ thống Cơ điện tử,4,MJM3010;MJM3011;MJM3014,,even,,,system_design;robotics;teamwork,6
+MJM4011,Xe tự hành và SLAM,3,MJM3010;MJM4001,,odd,G_ROBO,2,autonomous_systems;ros;robotics;computer_vision,7
+MJM4012,Hệ điều hành Robot (ROS2),3,MJM3010;MJM3014,,odd,G_ROBO,2,ros;linux;c_cpp;robotics,7
+MJM4013,Điều khiển thông minh (Fuzzy/RL),3,MJM3001;MJM4002,,even,G_ROBO,2,control_theory;ml;matlab,7
+MJM4014,Mô phỏng số và Bản sao số (Digital Twin),3,MJM2005;MJM3013,,any,G_ROBO,2,simulation;cad;iot,7
+MJM4021,IoT công nghiệp (IIoT) và SCADA,3,MJM3011;MJM3014,,odd,G_MFG,2,iot;plc;networking,7
+MJM4022,Đảm bảo chất lượng theo tiêu chuẩn Nhật Bản,3,MJM3013;VJU2004,,even,G_MFG,2,quality_control;statistics;lean_manufacturing,7
+MJM4023,Thiết kế vi cơ điện tử (MEMS),3,MJM2002;MJM3002,,odd,G_MFG,2,mems;sensors;hardware,7
+MJM4024,An toàn và Chuẩn hóa Robot công nghiệp,3,MJM3010;MJM3011,,any,G_MFG,2,safety_standards;industrial_automation,7
+MJM4080,Thực tập doanh nghiệp Nhật Bản,4,MJM4003,,odd,,,industry_experience;japanese,7
+MJM4090,Khóa luận tốt nghiệp Kỹ sư EMJM,10,MJM4003;MJM4080,,even,,,research;robotics;system_design,8

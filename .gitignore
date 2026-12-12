@@ -17,3 +17,8 @@ node_modules/
 mutants/
 lean/.lake/
 .DS_Store
+
+*.tsbuildinfo
+frontend/vite.config.js
+frontend/vite.config.d.ts
+.curripath_data/

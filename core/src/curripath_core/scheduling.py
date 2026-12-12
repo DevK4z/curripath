@@ -1,0 +1,1779 @@
+from __future__ import annotations
+
+import itertools
+import math
+import time
+from collections import deque
+from dataclasses import dataclass
+from typing import AbstractSet, Sequence
+
+from .graph import (
+    CycleError,
+    dag_reduction_bitset,
+    find_cycle,
+    find_mixed_cycle,
+    tarjan_scc,
+    topo_sort_kahn,
+)
+from .models import (
+    Course,
+    Curriculum,
+    Parity,
+    ScheduleConstraints,
+    ScheduleResult,
+    SolveStatus,
+    TermParity,
+)
+
+
+def _term_parity(term: int, start_parity: TermParity) -> TermParity:
+    if term % 2 == 1:
+        return start_parity
+    return "even" if start_parity == "odd" else "odd"
+
+
+def _compute_gap(lb: int, ub: int | None) -> float | None:
+    if ub is None:
+        return None
+    if ub == 0:
+        return 0.0
+    return max(0.0, (ub - lb) / max(1e-9, float(abs(ub))))
+
+
+def _empty_result(algorithm: str, t0: float, stop_reason: str = "no_remaining_courses") -> ScheduleResult:
+    return ScheduleResult(
+        status="optimal",
+        semesters=(),
+        total_semesters=0,
+        lb=0,
+        ub=0,
+        gap=0.0,
+        runtime_ms=(time.perf_counter() - t0) * 1000.0,
+        algorithm=algorithm,
+        stop_reason=stop_reason,
+    )
+
+
+def _infeasible_result(algorithm: str, t0: float, reason: str, nodes: int = 0) -> ScheduleResult:
+    return ScheduleResult(
+        status="infeasible",
+        semesters=(),
+        total_semesters=0,
+        lb=0,
+        ub=None,
+        gap=None,
+        runtime_ms=(time.perf_counter() - t0) * 1000.0,
+        algorithm=algorithm,
+        stop_reason=reason,
+        nodes_explored=nodes,
+    )
+
+
+def _active_edges(
+    curriculum: Curriculum,
+    active_codes: AbstractSet[str],
+    include_coreqs: bool = False,
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    strict: list[tuple[str, str]] = []
+    weak: list[tuple[str, str]] = []
+    cmap = curriculum.course_map()
+    for code in active_codes:
+        c = cmap[code]
+        for p in c.prereqs:
+            if p in active_codes:
+                strict.append((p, code))
+        if include_coreqs:
+            for co in c.coreqs:
+                if co in active_codes:
+                    weak.append((co, code))
+    return strict, weak
+
+
+def _closure_under_deps(
+    cmap: dict[str, Course],
+    seeds: AbstractSet[str],
+    passed: AbstractSet[str],
+    use_coreqs: bool,
+) -> set[str]:
+    result: set[str] = set()
+    queue: deque[str] = deque(c for c in seeds if c in cmap and c not in passed)
+    while queue:
+        code = queue.popleft()
+        if code in result:
+            continue
+        result.add(code)
+        course = cmap[code]
+        for p in course.prereqs:
+            if p in cmap and p not in passed and p not in result:
+                queue.append(p)
+        if use_coreqs:
+            for co in course.coreqs:
+                if co in cmap and co not in passed and co not in result:
+                    queue.append(co)
+    return result
+
+
+def is_intree_forest(nodes: Sequence[str], edges: Sequence[tuple[str, str]]) -> bool:
+    """Return True iff the directed graph is an acyclic forest with out-degree <= 1."""
+    if find_cycle(nodes, edges) is not None:
+        return False
+    out_targets: dict[str, set[str]] = {u: set() for u in nodes}
+    for u, v in edges:
+        if u in out_targets and v in out_targets:
+            out_targets[u].add(v)
+            if len(out_targets[u]) > 1:
+                return False
+    return True
+
+
+def is_outtree_forest(nodes: Sequence[str], edges: Sequence[tuple[str, str]]) -> bool:
+    """Return True iff the directed graph is an acyclic forest with in-degree <= 1."""
+    if find_cycle(nodes, edges) is not None:
+        return False
+    in_sources: dict[str, set[str]] = {u: set() for u in nodes}
+    for u, v in edges:
+        if u in in_sources and v in in_sources:
+            in_sources[v].add(u)
+            if len(in_sources[v]) > 1:
+                return False
+    return True
+
+
+def _select_active_for_simple_sched(
+    curriculum: Curriculum,
+    passed: AbstractSet[str],
+) -> list[str]:
+    """Select mandatory courses plus shallowest electives needed to satisfy group quotas."""
+    cmap = curriculum.course_map()
+    passed_set = set(passed) & set(cmap.keys())
+    all_unpassed = [c.code for c in curriculum.courses if c.code not in passed_set]
+    if not all_unpassed:
+        return []
+
+    strict_all, _ = _active_edges(curriculum, set(all_unpassed), include_coreqs=False)
+    topo_all = topo_sort_kahn(all_unpassed, strict_all)
+
+    depth: dict[str, int] = {}
+    for code in topo_all:
+        prereqs = [p for p in cmap[code].prereqs if p in depth]
+        depth[code] = 1 if not prereqs else 1 + max(depth[p] for p in prereqs)
+
+    mandatory_seeds = {
+        c.code for c in curriculum.courses if c.code not in passed_set and c.elective_group is None
+    }
+    selected = _closure_under_deps(cmap, mandatory_seeds, passed_set, use_coreqs=False)
+
+    for g in curriculum.elective_groups:
+        counted = sum(
+            1
+            for c in curriculum.courses
+            if c.elective_group == g.group_id and (c.code in passed_set or c.code in selected)
+        )
+        needed = max(0, g.required_count - counted)
+        if needed == 0:
+            continue
+        candidates = [
+            c.code
+            for c in curriculum.courses
+            if c.elective_group == g.group_id and c.code not in passed_set and c.code not in selected
+        ]
+        if len(candidates) < needed:
+            raise ValueError(
+                f"Nhóm tự chọn {g.group_id} cần thêm {needed} môn nhưng chỉ còn {len(candidates)} môn khả dụng."
+            )
+        candidates.sort(key=lambda code: (depth[code], cmap[code].credits, code))
+        selected = _closure_under_deps(
+            cmap, selected | set(candidates[:needed]), passed_set, use_coreqs=False
+        )
+
+    return [c.code for c in curriculum.courses if c.code in selected]
+
+
+def schedule_unbounded(
+    curriculum: Curriculum,
+    passed: AbstractSet[str] = frozenset(),
+) -> ScheduleResult:
+    """T2: Exact longest-path DP schedule when k = infinity and L = infinity."""
+    t0 = time.perf_counter()
+    try:
+        active = _select_active_for_simple_sched(curriculum, passed)
+    except ValueError as exc:
+        return _infeasible_result("unbounded_dp", t0, str(exc))
+    if not active:
+        return _empty_result("unbounded_dp", t0)
+
+    active_set = set(active)
+    cmap = curriculum.course_map()
+    strict_edges, _ = _active_edges(curriculum, active_set, include_coreqs=False)
+    topo = topo_sort_kahn(active, strict_edges)
+
+    term_of: dict[str, int] = {}
+    for code in topo:
+        prereqs = [p for p in cmap[code].prereqs if p in active_set]
+        term_of[code] = 1 if not prereqs else 1 + max(term_of[p] for p in prereqs)
+
+    max_term = max(term_of.values())
+    buckets: list[list[str]] = [[] for _ in range(max_term)]
+    for code in topo:
+        buckets[term_of[code] - 1].append(code)
+    semesters = tuple(tuple(b) for b in buckets)
+    return ScheduleResult(
+        status="optimal",
+        semesters=semesters,
+        total_semesters=max_term,
+        lb=max_term,
+        ub=max_term,
+        gap=0.0,
+        runtime_ms=(time.perf_counter() - t0) * 1000.0,
+        algorithm="unbounded_dp",
+        stop_reason="exact_longest_path_dp",
+    )
+
+
+def _run_hu_intree(
+    nodes: Sequence[str],
+    edges: Sequence[tuple[str, str]],
+    max_courses: int,
+) -> list[tuple[str, ...]]:
+    """Hu (1961) level scheduling on an in-tree forest."""
+    topo = topo_sort_kahn(nodes, edges)
+    succ: dict[str, list[str]] = {u: [] for u in nodes}
+    indeg: dict[str, int] = {u: 0 for u in nodes}
+    for u, v in edges:
+        succ[u].append(v)
+        indeg[v] += 1
+
+    level: dict[str, int] = {}
+    for u in reversed(topo):
+        level[u] = 1 if not succ[u] else 1 + max(level[v] for v in succ[u])
+
+    idx_of = {u: i for i, u in enumerate(nodes)}
+    ready = [u for u in nodes if indeg[u] == 0]
+    semesters: list[tuple[str, ...]] = []
+    remaining = len(nodes)
+    while remaining > 0:
+        ready.sort(key=lambda u: (-level[u], idx_of[u]))
+        chosen = ready[:max_courses]
+        ready = ready[max_courses:]
+        semesters.append(tuple(chosen))
+        remaining -= len(chosen)
+        for u in chosen:
+            for v in succ[u]:
+                indeg[v] -= 1
+                if indeg[v] == 0:
+                    ready.append(v)
+    return semesters
+
+
+def schedule_hu(
+    curriculum: Curriculum,
+    max_courses: int,
+    passed: AbstractSet[str] = frozenset(),
+) -> ScheduleResult:
+    """T5: Hu (1961) optimal polynomial algorithm for in-tree and out-tree forests."""
+    t0 = time.perf_counter()
+    try:
+        active = _select_active_for_simple_sched(curriculum, passed)
+    except ValueError as exc:
+        return _infeasible_result("hu", t0, str(exc))
+    if not active:
+        return _empty_result("hu", t0)
+    if max_courses <= 0:
+        return _infeasible_result("hu", t0, "Số môn tối đa mỗi kỳ phải >= 1.")
+
+    active_set = set(active)
+    strict_edges, _ = _active_edges(curriculum, active_set, include_coreqs=False)
+    # Deduplicate edges
+    unique_edges = list(dict.fromkeys(strict_edges))
+
+    if is_intree_forest(active, unique_edges):
+        semesters = tuple(_run_hu_intree(active, unique_edges, max_courses))
+        reason = "hu_intree_optimal"
+    elif is_outtree_forest(active, unique_edges):
+        rev_edges = [(v, u) for u, v in unique_edges]
+        rev_sems = _run_hu_intree(active, rev_edges, max_courses)
+        semesters = tuple(reversed(rev_sems))
+        reason = "hu_outtree_reversed_optimal"
+    else:
+        raise ValueError("Đồ thị tiên quyết không phải rừng in-tree hoặc out-tree cho thuật toán Hu.")
+
+    total = len(semesters)
+    return ScheduleResult(
+        status="optimal",
+        semesters=semesters,
+        total_semesters=total,
+        lb=total,
+        ub=total,
+        gap=0.0,
+        runtime_ms=(time.perf_counter() - t0) * 1000.0,
+        algorithm="hu",
+        stop_reason=reason,
+    )
+
+
+def schedule_coffman_graham(
+    curriculum: Curriculum,
+    max_courses: int,
+    passed: AbstractSet[str] = frozenset(),
+) -> ScheduleResult:
+    """T3: Coffman-Graham (1972) algorithm on transitive reduction (provably optimal for k=2)."""
+    t0 = time.perf_counter()
+    try:
+        active = _select_active_for_simple_sched(curriculum, passed)
+    except ValueError as exc:
+        return _infeasible_result("coffman_graham", t0, str(exc))
+    if not active:
+        return _empty_result("coffman_graham", t0)
+    if max_courses <= 0:
+        return _infeasible_result("coffman_graham", t0, "Số môn tối đa mỗi kỳ phải >= 1.")
+
+    n = len(active)
+    idx_of = {code: i for i, code in enumerate(active)}
+    active_set = set(active)
+    strict_edges, _ = _active_edges(curriculum, active_set, include_coreqs=False)
+    topo = topo_sort_kahn(active, strict_edges)
+    int_topo = [idx_of[c] for c in topo]
+    int_edges = [(idx_of[u], idx_of[v]) for u, v in strict_edges]
+
+    # Step 1: Coffman-Graham MUST operate on the transitive reduction (Hasse edges).
+    hasse_int, _ = dag_reduction_bitset(n, int_edges, topo_order=int_topo)
+    succ: list[list[int]] = [[] for _ in range(n)]
+    preds: list[list[int]] = [[] for _ in range(n)]
+    out_rem = [0] * n
+    indeg = [0] * n
+    for u, v in hasse_int:
+        succ[u].append(v)
+        preds[v].append(u)
+        out_rem[u] += 1
+        indeg[v] += 1
+
+    # Step 2: Assign lexicographic labels 1..n from sinks backward.
+    labels = [0] * n
+    eligible = {u for u in range(n) if out_rem[u] == 0}
+    for next_label in range(1, n + 1):
+        best_u = -1
+        best_sig: tuple[int, ...] | None = None
+        for u in eligible:
+            sig = tuple(sorted((labels[v] for v in succ[u]), reverse=True))
+            if best_sig is None or sig < best_sig or (sig == best_sig and u < best_u):
+                best_sig = sig
+                best_u = u
+        labels[best_u] = next_label
+        eligible.remove(best_u)
+        for p in preds[best_u]:
+            out_rem[p] -= 1
+            if out_rem[p] == 0:
+                eligible.add(p)
+
+    # Step 3: List scheduling in descending label order.
+    ready = [u for u in range(n) if indeg[u] == 0]
+    semesters: list[tuple[str, ...]] = []
+    remaining = n
+    while remaining > 0:
+        ready.sort(key=lambda u: -labels[u])
+        chosen = ready[:max_courses]
+        ready = ready[max_courses:]
+        semesters.append(tuple(active[u] for u in chosen))
+        remaining -= len(chosen)
+        for u in chosen:
+            for v in succ[u]:
+                indeg[v] -= 1
+                if indeg[v] == 0:
+                    ready.append(v)
+
+    total = len(semesters)
+    if max_courses == 2:
+        lb = total
+        status: SolveStatus = "optimal"
+        stop_reason = "coffman_graham_k2_optimal"
+    else:
+        # Compute admissible lower bound for general k.
+        tail = [1] * n
+        for u in reversed(int_topo):
+            if succ[u]:
+                tail[u] = 1 + max(tail[v] for v in succ[u])
+        lb = max(max(tail), math.ceil(n / max_courses))
+        status = "optimal" if lb == total else "feasible"
+        stop_reason = "coffman_graham_heuristic"
+
+    return ScheduleResult(
+        status=status,
+        semesters=tuple(semesters),
+        total_semesters=total,
+        lb=lb,
+        ub=total,
+        gap=_compute_gap(lb, total),
+        runtime_ms=(time.perf_counter() - t0) * 1000.0,
+        algorithm="coffman_graham",
+        stop_reason=stop_reason,
+    )
+
+
+@dataclass(frozen=True)
+class _Item:
+    """Atomic scheduling unit (a single course or a mutual-corequisite SCC)."""
+
+    courses: tuple[str, ...]
+    credits: int
+    size: int
+    parity: Parity
+    min_term: int
+
+
+@dataclass
+class _CompiledSubproblem:
+    items: list[_Item]
+    strict_prereq_mask: list[int]
+    weak_coreq_mask: list[int]
+    strict_succ: list[list[int]]
+    weak_succ: list[list[int]]
+    tail_by_parity: dict[TermParity, list[int]]
+    full_mask: int
+    total_courses: int
+    total_credits: int
+
+
+def _combine_parity(parities: Sequence[Parity], use_parity: bool) -> Parity | None:
+    if not use_parity:
+        return "any"
+    seen: set[Parity] = {p for p in parities if p != "any"}
+    if len(seen) > 1:
+        return None
+    if len(seen) == 1:
+        return next(iter(seen))
+    return "any"
+
+
+def _compile_subproblem(
+    curriculum: Curriculum,
+    active_codes: AbstractSet[str],
+    constraints: ScheduleConstraints,
+) -> tuple[_CompiledSubproblem | None, str | None]:
+    """Compile a concrete set of courses into coreq-SCC items and precompute parity-aware tails."""
+    cmap = curriculum.course_map()
+    nodes = [c.code for c in curriculum.courses if c.code in active_codes]
+    if not nodes:
+        return (
+            _CompiledSubproblem(
+                items=[],
+                strict_prereq_mask=[],
+                weak_coreq_mask=[],
+                strict_succ=[],
+                weak_succ=[],
+                tail_by_parity={"odd": [], "even": []},
+                full_mask=0,
+                total_courses=0,
+                total_credits=0,
+            ),
+            None,
+        )
+
+    strict_edges, weak_edges = _active_edges(
+        curriculum, active_codes, include_coreqs=constraints.use_coreqs
+    )
+
+    # Check strict cycle and mixed strict+coreq cycle
+    strict_cycle = find_cycle(nodes, strict_edges)
+    if strict_cycle is not None:
+        raise CycleError(strict_cycle)
+    if constraints.use_coreqs and weak_edges:
+        mixed = find_mixed_cycle(nodes, strict_edges, weak_edges)
+        if mixed is not None:
+            return None, f"Phát hiện chu trình hỗn hợp tiên quyết/song hành: {' → '.join(mixed)}"
+
+    # Collapse mutual corequisite SCCs into atomic items
+    if constraints.use_coreqs and weak_edges:
+        sccs = tarjan_scc(nodes, weak_edges)
+    else:
+        sccs = [[u] for u in nodes]
+
+    # Deterministic ordering of items
+    node_order = {code: i for i, code in enumerate(nodes)}
+    sorted_sccs = [tuple(sorted(comp, key=lambda c: node_order[c])) for comp in sccs]
+    sorted_sccs.sort(key=lambda comp: node_order[comp[0]])
+
+    comp_of: dict[str, int] = {}
+    items: list[_Item] = []
+    for idx, comp in enumerate(sorted_sccs):
+        for code in comp:
+            comp_of[code] = idx
+        credits = sum(cmap[c].credits for c in comp)
+        size = len(comp)
+        parity = _combine_parity([cmap[c].parity for c in comp], constraints.use_parity)
+        if parity is None:
+            return None, f"Cụm song hành {', '.join(comp)} xung đột kỳ chẵn/lẻ."
+        if constraints.max_courses is not None and size > constraints.max_courses:
+            return (
+                None,
+                f"Cụm song hành {', '.join(comp)} ({size} môn) vượt giới hạn {constraints.max_courses} môn/kỳ.",
+            )
+        if constraints.max_credits is not None and credits > constraints.max_credits:
+            return (
+                None,
+                f"Môn/cụm {', '.join(comp)} ({credits} tín chỉ) vượt giới hạn {constraints.max_credits} tín chỉ/kỳ.",
+            )
+        min_term = max((constraints.min_term_for_course.get(c, 1) for c in comp), default=1)
+        items.append(_Item(courses=comp, credits=credits, size=size, parity=parity, min_term=min_term))
+
+    m = len(items)
+    strict_prereq_mask = [0] * m
+    weak_coreq_mask = [0] * m
+    strict_succ_sets: list[set[int]] = [set() for _ in range(m)]
+    weak_succ_sets: list[set[int]] = [set() for _ in range(m)]
+
+    for u, v in strict_edges:
+        cu, cv = comp_of[u], comp_of[v]
+        if cu == cv:
+            return None, f"Xung đột tiên quyết và song hành giữa {u} và {v}."
+        strict_prereq_mask[cv] |= 1 << cu
+        strict_succ_sets[cu].add(cv)
+
+    for u, v in weak_edges:
+        cu, cv = comp_of[u], comp_of[v]
+        if cu != cv:
+            weak_coreq_mask[cv] |= 1 << cu
+            weak_succ_sets[cu].add(cv)
+
+    strict_succ = [sorted(s) for s in strict_succ_sets]
+    weak_succ = [sorted(s) for s in weak_succ_sets]
+
+    # Topological order on combined (strict U weak) condensation DAG (guaranteed acyclic)
+    comb_edges: list[tuple[str, str]] = []
+    str_ids = [str(i) for i in range(m)]
+    for ui in range(m):
+        for vi in strict_succ[ui]:
+            comb_edges.append((str(ui), str(vi)))
+        for vi in weak_succ[ui]:
+            comb_edges.append((str(ui), str(vi)))
+    topo_items = [int(x) for x in topo_sort_kahn(str_ids, comb_edges)]
+
+    # Parity-aware remaining-path lower bound tail_by_parity[p][i]
+    tail_odd = [1] * m
+    tail_even = [1] * m
+    for ui in reversed(topo_items):
+        p_u = items[ui].parity
+
+        # Compute cost if ui is scheduled at parity == 'odd'
+        c_odd = 1
+        for wi in weak_succ[ui]:
+            if tail_odd[wi] > c_odd:
+                c_odd = tail_odd[wi]
+        for vi in strict_succ[ui]:
+            if 1 + tail_even[vi] > c_odd:
+                c_odd = 1 + tail_even[vi]
+
+        # Compute cost if ui is scheduled at parity == 'even'
+        c_even = 1
+        for wi in weak_succ[ui]:
+            if tail_even[wi] > c_even:
+                c_even = tail_even[wi]
+        for vi in strict_succ[ui]:
+            if 1 + tail_odd[vi] > c_even:
+                c_even = 1 + tail_odd[vi]
+
+        if p_u == "any":
+            tail_odd[ui] = c_odd
+            tail_even[ui] = c_even
+        elif p_u == "odd":
+            tail_odd[ui] = c_odd
+            tail_even[ui] = 1 + c_odd
+        else:  # p_u == "even"
+            tail_even[ui] = c_even
+            tail_odd[ui] = 1 + c_even
+
+    return (
+        _CompiledSubproblem(
+            items=items,
+            strict_prereq_mask=strict_prereq_mask,
+            weak_coreq_mask=weak_coreq_mask,
+            strict_succ=strict_succ,
+            weak_succ=weak_succ,
+            tail_by_parity={"odd": tail_odd, "even": tail_even},
+            full_mask=(1 << m) - 1,
+            total_courses=sum(it.size for it in items),
+            total_credits=sum(it.credits for it in items),
+        ),
+        None,
+    )
+
+
+def _admissible_lb_general(
+    sub: _CompiledSubproblem,
+    rem_mask: int,
+    term: int,
+    constraints: ScheduleConstraints,
+) -> int:
+    """Admissible lower bound on remaining semesters from `term` onward."""
+    if rem_mask == 0:
+        return 0
+    cur_parity = _term_parity(term, constraints.start_term_parity)
+    rem_count = 0
+    rem_credits = 0
+    odd_count = 0
+    odd_credits = 0
+    even_count = 0
+    even_credits = 0
+    path_lb = 0
+
+    mask = rem_mask
+    items = sub.items
+    tail_map = sub.tail_by_parity
+    while mask:
+        lsb = mask & -mask
+        i = lsb.bit_length() - 1
+        mask ^= lsb
+        it = items[i]
+        rem_count += it.size
+        rem_credits += it.credits
+        if it.parity == "odd":
+            odd_count += it.size
+            odd_credits += it.credits
+        elif it.parity == "even":
+            even_count += it.size
+            even_credits += it.credits
+
+        eff_term = term if term >= it.min_term else it.min_term
+        eff_p = _term_parity(eff_term, constraints.start_term_parity)
+        cand = (eff_term - term) + tail_map[eff_p][i]
+        if cand > path_lb:
+            path_lb = cand
+
+    lb = path_lb
+    if constraints.max_courses is not None:
+        k = constraints.max_courses
+        lb = max(lb, math.ceil(rem_count / k))
+        if odd_count > 0:
+            odd_terms = math.ceil(odd_count / k)
+            lb = max(lb, 2 * odd_terms - (1 if cur_parity == "odd" else 0))
+        if even_count > 0:
+            even_terms = math.ceil(even_count / k)
+            lb = max(lb, 2 * even_terms - (1 if cur_parity == "even" else 0))
+
+    if constraints.max_credits is not None:
+        cap = constraints.max_credits
+        lb = max(lb, math.ceil(rem_credits / cap))
+        if odd_credits > 0:
+            odd_terms = math.ceil(odd_credits / cap)
+            lb = max(lb, 2 * odd_terms - (1 if cur_parity == "odd" else 0))
+        if even_credits > 0:
+            even_terms = math.ceil(even_credits / cap)
+            lb = max(lb, 2 * even_terms - (1 if cur_parity == "even" else 0))
+
+    return lb
+
+
+def _coreq_pack_for_item(
+    sub: _CompiledSubproblem,
+    item_idx: int,
+    rem_mask: int,
+    term: int,
+    term_parity: TermParity,
+) -> int | None:
+    """Return bitmask of item_idx + all its uncompleted directional coreqs if all are ready at `term`."""
+    pack = 0
+    stack = [item_idx]
+    items = sub.items
+    while stack:
+        u = stack.pop()
+        bit = 1 << u
+        if pack & bit:
+            continue
+        it = items[u]
+        if (sub.strict_prereq_mask[u] & rem_mask) != 0:
+            return None
+        if term < it.min_term:
+            return None
+        if it.parity != "any" and it.parity != term_parity:
+            return None
+        pack |= bit
+        co_mask = sub.weak_coreq_mask[u] & rem_mask
+        while co_mask:
+            lsb = co_mask & -co_mask
+            co = lsb.bit_length() - 1
+            co_mask ^= lsb
+            if not (pack & lsb):
+                stack.append(co)
+    return pack
+
+
+def _run_list_on_compiled(
+    sub: _CompiledSubproblem,
+    constraints: ScheduleConstraints,
+) -> list[tuple[str, ...]] | None:
+    """List-scheduling heuristic on a compiled subproblem; returns None if stuck/infeasible."""
+    rem_mask = sub.full_mask
+    if rem_mask == 0:
+        return []
+    items = sub.items
+    m = len(items)
+    max_min_term = max((it.min_term for it in items), default=1)
+    max_courses = constraints.max_courses
+    max_credits = constraints.max_credits
+
+    semesters: list[tuple[str, ...]] = []
+    term = 1
+    empty_streak = 0
+    while rem_mask:
+        cur_p = _term_parity(term, constraints.start_term_parity)
+        tail_p = sub.tail_by_parity[cur_p]
+
+        # Collect all individually packable items
+        candidates: list[int] = []
+        mask = rem_mask
+        while mask:
+            lsb = mask & -mask
+            i = lsb.bit_length() - 1
+            mask ^= lsb
+            if _coreq_pack_for_item(sub, i, rem_mask, term, cur_p) is not None:
+                candidates.append(i)
+
+        # Priority: longest remaining parity-aware path, then out-degree, then credits, then index
+        candidates.sort(
+            key=lambda i: (
+                -tail_p[i],
+                -(len(sub.strict_succ[i]) + len(sub.weak_succ[i])),
+                -items[i].credits,
+                i,
+            )
+        )
+
+        chosen_mask = 0
+        used_courses = 0
+        used_credits = 0
+        for i in candidates:
+            if chosen_mask & (1 << i):
+                continue
+            pack = _coreq_pack_for_item(sub, i, rem_mask, term, cur_p)
+            if pack is None:
+                continue
+            delta = pack & ~chosen_mask
+            d_courses = 0
+            d_credits = 0
+            dm = delta
+            while dm:
+                lsb = dm & -dm
+                j = lsb.bit_length() - 1
+                dm ^= lsb
+                d_courses += items[j].size
+                d_credits += items[j].credits
+            if max_courses is not None and used_courses + d_courses > max_courses:
+                continue
+            if max_credits is not None and used_credits + d_credits > max_credits:
+                continue
+            chosen_mask |= delta
+            used_courses += d_courses
+            used_credits += d_credits
+
+        if chosen_mask == 0:
+            empty_streak += 1
+            if term > max_min_term and empty_streak >= 2:
+                return None
+            semesters.append(())
+        else:
+            empty_streak = 0
+            term_courses: list[str] = []
+            cm = chosen_mask
+            while cm:
+                lsb = cm & -cm
+                j = lsb.bit_length() - 1
+                cm ^= lsb
+                term_courses.extend(items[j].courses)
+            semesters.append(tuple(term_courses))
+            rem_mask ^= chosen_mask
+
+        term += 1
+        if term > max_min_term + 4 * m + 10:
+            return None
+
+    return semesters
+
+
+def _prepare_elective_options(
+    curriculum: Curriculum,
+    passed: AbstractSet[str],
+    constraints: ScheduleConstraints,
+) -> tuple[set[str], list[tuple[str, int, list[str]]], str | None]:
+    """Return (mandatory_set, [(group_id, remaining_needed, valid_candidates)], error_or_None)."""
+    cmap = curriculum.course_map()
+    passed_set = set(passed) & set(cmap.keys())
+    mandatory_seeds = {
+        c.code
+        for c in curriculum.courses
+        if c.code not in passed_set
+        and (c.elective_group is None or c.code in constraints.forced_courses)
+    }
+    mandatory = _closure_under_deps(cmap, mandatory_seeds, passed_set, constraints.use_coreqs)
+
+    # Check if mandatory alone is feasible
+    _, err = _compile_subproblem(curriculum, mandatory, constraints)
+    if err is not None:
+        return mandatory, [], err
+
+    group_specs: list[tuple[str, int, list[str]]] = []
+    for g in curriculum.elective_groups:
+        counted = sum(
+            1
+            for c in curriculum.courses
+            if c.elective_group == g.group_id and (c.code in passed_set or c.code in mandatory)
+        )
+        needed = max(0, g.required_count - counted)
+        if needed == 0:
+            continue
+        raw_cands = [
+            c.code
+            for c in curriculum.courses
+            if c.elective_group == g.group_id and c.code not in passed_set and c.code not in mandatory
+        ]
+        # Filter out individually infeasible candidates (e.g. credits > max_credits)
+        valid_cands: list[str] = []
+        for cand in raw_cands:
+            if constraints.max_credits is not None and cmap[cand].credits > constraints.max_credits:
+                continue
+            valid_cands.append(cand)
+        if len(valid_cands) < needed:
+            return (
+                mandatory,
+                [],
+                f"Nhóm tự chọn {g.group_id} cần thêm {needed} môn nhưng chỉ còn {len(valid_cands)} môn khả thi.",
+            )
+        group_specs.append((g.group_id, needed, valid_cands))
+
+    return mandatory, group_specs, None
+
+
+def _heuristic_choose_electives(
+    curriculum: Curriculum,
+    passed_set: set[str],
+    mandatory: set[str],
+    group_specs: list[tuple[str, int, list[str]]],
+    constraints: ScheduleConstraints,
+) -> set[str]:
+    """Greedily pick electives minimizing extra prerequisites, depth, and credits."""
+    cmap = curriculum.course_map()
+    selected = set(mandatory)
+    for _gid, needed, cands in group_specs:
+        scored: list[tuple[int, int, str]] = []
+        for code in cands:
+            if code in selected:
+                continue
+            closure = _closure_under_deps(cmap, {code}, passed_set | selected, constraints.use_coreqs)
+            extra_credits = sum(cmap[x].credits for x in closure)
+            scored.append((len(closure), extra_credits, code))
+        scored.sort()
+        already_added = sum(1 for code in cands if code in selected)
+        still_need = max(0, needed - already_added)
+        picks = [code for _, _, code in scored[:still_need]]
+        selected = _closure_under_deps(cmap, selected | set(picks), passed_set, constraints.use_coreqs)
+    return selected
+
+
+def _global_elective_lb(
+    curriculum: Curriculum,
+    mandatory_sub: _CompiledSubproblem,
+    group_specs: list[tuple[str, int, list[str]]],
+    constraints: ScheduleConstraints,
+) -> int:
+    """Admissible LB across all possible simultaneous elective group choices."""
+    cmap = curriculum.course_map()
+    base_lb = _admissible_lb_general(mandatory_sub, mandatory_sub.full_mask, 1, constraints)
+    extra_courses = sum(needed for _, needed, _ in group_specs)
+    extra_credits = 0
+    for _, needed, cands in group_specs:
+        sorted_cr = sorted(cmap[c].credits for c in cands)
+        extra_credits += sum(sorted_cr[:needed])
+
+    lb = base_lb
+    if constraints.max_courses is not None:
+        lb = max(lb, math.ceil((mandatory_sub.total_courses + extra_courses) / constraints.max_courses))
+    if constraints.max_credits is not None:
+        lb = max(lb, math.ceil((mandatory_sub.total_credits + extra_credits) / constraints.max_credits))
+    return lb
+
+
+def schedule_list_heuristic(
+    curriculum: Curriculum,
+    constraints: ScheduleConstraints,
+    passed: AbstractSet[str] = frozenset(),
+) -> ScheduleResult:
+    """T3/T4: Longest-remaining-path list scheduling heuristic supporting full F3 constraints."""
+    t0 = time.perf_counter()
+    cmap = curriculum.course_map()
+    passed_set = set(passed) & set(cmap.keys())
+    if constraints.max_courses is not None and constraints.max_courses <= 0:
+        if any(c.code not in passed_set for c in curriculum.courses):
+            return _infeasible_result("list_heuristic", t0, "Số môn tối đa mỗi kỳ phải >= 1.")
+    if constraints.max_credits is not None and constraints.max_credits <= 0:
+        if any(c.code not in passed_set for c in curriculum.courses):
+            return _infeasible_result("list_heuristic", t0, "Số tín chỉ tối đa mỗi kỳ phải >= 1.")
+
+    mandatory, group_specs, err = _prepare_elective_options(curriculum, passed_set, constraints)
+    if err is not None:
+        return _infeasible_result("list_heuristic", t0, err)
+
+    mandatory_sub, err_m = _compile_subproblem(curriculum, mandatory, constraints)
+    if err_m is not None or mandatory_sub is None:
+        return _infeasible_result("list_heuristic", t0, err_m or "Không khả thi.")
+
+    active = _heuristic_choose_electives(curriculum, passed_set, mandatory, group_specs, constraints)
+    if not active:
+        return _empty_result("list_heuristic", t0)
+
+    sub, err_s = _compile_subproblem(curriculum, active, constraints)
+    if err_s is not None or sub is None:
+        return _infeasible_result("list_heuristic", t0, err_s or "Không khả thi.")
+
+    sems = _run_list_on_compiled(sub, constraints)
+    if sems is None:
+        return _infeasible_result("list_heuristic", t0, "Không tìm thấy lịch hợp lệ với ràng buộc hiện tại.")
+
+    lb = (
+        _global_elective_lb(curriculum, mandatory_sub, group_specs, constraints)
+        if group_specs
+        else _admissible_lb_general(sub, sub.full_mask, 1, constraints)
+    )
+    total = len(sems)
+    status: SolveStatus = "optimal" if lb == total else "feasible"
+    return ScheduleResult(
+        status=status,
+        semesters=tuple(sems),
+        total_semesters=total,
+        lb=lb,
+        ub=total,
+        gap=_compute_gap(lb, total),
+        runtime_ms=(time.perf_counter() - t0) * 1000.0,
+        algorithm="list_heuristic",
+        stop_reason="longest_path_list_heuristic",
+    )
+
+
+def _is_pure_unit_dag(
+    curriculum: Curriculum,
+    active: AbstractSet[str],
+    constraints: ScheduleConstraints,
+) -> bool:
+    if constraints.max_credits is not None:
+        return False
+    if constraints.min_term_for_course:
+        return False
+    cmap = curriculum.course_map()
+    for code in active:
+        c = cmap[code]
+        if constraints.use_parity and c.parity != "any":
+            return False
+        if constraints.use_coreqs and any(co in active for co in c.coreqs):
+            return False
+    return True
+
+
+def _solve_pure_unit_bnb(
+    curriculum: Curriculum,
+    active: list[str],
+    max_courses: int | None,
+    t0: float,
+    time_limit_s: float,
+) -> ScheduleResult:
+    """Fast exact bitmask IDA*/B&B for P | prec, p_j=1 | C_max with Fernandez/Hu LB & symmetry breaking."""
+    n = len(active)
+    if n == 0:
+        return _empty_result("branch_and_bound", t0)
+
+    if max_courses is None or max_courses >= n:
+        res = schedule_unbounded(
+            Curriculum(
+                name=curriculum.name,
+                institution=curriculum.institution,
+                courses=tuple(c for c in curriculum.courses if c.code in set(active)),
+            )
+        )
+        return ScheduleResult(
+            status="optimal",
+            semesters=res.semesters,
+            total_semesters=res.total_semesters,
+            lb=res.total_semesters,
+            ub=res.total_semesters,
+            gap=0.0,
+            runtime_ms=(time.perf_counter() - t0) * 1000.0,
+            algorithm="branch_and_bound",
+            stop_reason="unbounded_exact_shortcut",
+            nodes_explored=1,
+        )
+
+    k = max_courses
+    active_set = set(active)
+    strict_edges, _ = _active_edges(curriculum, active_set, include_coreqs=False)
+    topo = topo_sort_kahn(active, strict_edges)
+
+    if k == 1:
+        sems = tuple((code,) for code in topo)
+        return ScheduleResult(
+            status="optimal",
+            semesters=sems,
+            total_semesters=n,
+            lb=n,
+            ub=n,
+            gap=0.0,
+            runtime_ms=(time.perf_counter() - t0) * 1000.0,
+            algorithm="branch_and_bound",
+            stop_reason="k1_exact_topo",
+            nodes_explored=1,
+        )
+
+    # Index nodes in topological order for clean bitmask manipulation
+    idx_of = {code: i for i, code in enumerate(topo)}
+    prereq_mask = [0] * n
+    succ_mask = [0] * n
+    succ_list: list[list[int]] = [[] for _ in range(n)]
+    for u, v in strict_edges:
+        iu, iv = idx_of[u], idx_of[v]
+        if not (prereq_mask[iv] & (1 << iu)):
+            prereq_mask[iv] |= 1 << iu
+            succ_mask[iu] |= 1 << iv
+            succ_list[iu].append(iv)
+
+    # Longest remaining chain length tail[i] >= 1
+    tail = [1] * n
+    for i in range(n - 1, -1, -1):
+        if succ_list[i]:
+            tail[i] = 1 + max(tail[j] for j in succ_list[i])
+
+    max_tail = max(tail)
+    # level_ge_mask[d] = bitmask of nodes with tail[i] >= d
+    level_ge_mask = [0] * (max_tail + 1)
+    for d in range(1, max_tail + 1):
+        m_d = 0
+        for i in range(n):
+            if tail[i] >= d:
+                m_d |= 1 << i
+        level_ge_mask[d] = m_d
+
+    out_deg = [len(succ_list[i]) for i in range(n)]
+    node_priority = sorted(range(n), key=lambda i: (-tail[i], -out_deg[i], i))
+
+    # Build a sub-curriculum restricted to active courses for fast UB seeds
+    sub_cur = Curriculum(
+        name=curriculum.name,
+        institution=curriculum.institution,
+        courses=tuple(
+            Course(
+                code=c.code,
+                name=c.name,
+                credits=c.credits,
+                prereqs=tuple(p for p in c.prereqs if p in active_set),
+            )
+            for c in curriculum.courses
+            if c.code in active_set
+        ),
+    )
+
+    # Initial upper bound via list heuristic (+ Coffman-Graham for k=2, Hu for forests)
+    heur_res = schedule_list_heuristic(sub_cur, ScheduleConstraints(max_courses=k, use_parity=False, use_coreqs=False))
+    best_sems: tuple[tuple[str, ...], ...] = heur_res.semesters
+    best_ub = heur_res.total_semesters
+
+    if k == 2:
+        cg_res = schedule_coffman_graham(sub_cur, max_courses=2)
+        if cg_res.total_semesters <= best_ub:
+            best_sems = cg_res.semesters
+            best_ub = cg_res.total_semesters
+        return ScheduleResult(
+            status="optimal",
+            semesters=best_sems,
+            total_semesters=best_ub,
+            lb=best_ub,
+            ub=best_ub,
+            gap=0.0,
+            runtime_ms=(time.perf_counter() - t0) * 1000.0,
+            algorithm="branch_and_bound",
+            stop_reason="coffman_graham_k2_exact",
+            nodes_explored=1,
+        )
+
+    unique_edges = list(dict.fromkeys(strict_edges))
+    if is_intree_forest(active, unique_edges) or is_outtree_forest(active, unique_edges):
+        hu_res = schedule_hu(sub_cur, max_courses=k)
+        return ScheduleResult(
+            status="optimal",
+            semesters=hu_res.semesters,
+            total_semesters=hu_res.total_semesters,
+            lb=hu_res.total_semesters,
+            ub=hu_res.total_semesters,
+            gap=0.0,
+            runtime_ms=(time.perf_counter() - t0) * 1000.0,
+            algorithm="branch_and_bound",
+            stop_reason="hu_forest_exact",
+            nodes_explored=1,
+        )
+
+    # Compute tight Fernandez/Hu LB for any bitmask `rem` and its `ready_mask`
+    def compute_lb(rem: int, ready_mask: int) -> int:
+        if rem == 0:
+            return 0
+        not_ready = rem & ~ready_mask
+        lb = 1
+        for d in range(1, max_tail + 1):
+            lm = level_ge_mask[d]
+            cnt = (rem & lm).bit_count()
+            if cnt == 0:
+                break
+            val = (d - 1) + (cnt + k - 1) // k
+            if val > lb:
+                lb = val
+            if not_ready:
+                nr_cnt = (not_ready & lm).bit_count()
+                if nr_cnt > 0:
+                    val2 = d + (nr_cnt + k - 1) // k
+                    if val2 > lb:
+                        lb = val2
+        return lb
+
+    def get_ready_mask(rem: int) -> int:
+        rm = 0
+        m = rem
+        while m:
+            lsb = m & -m
+            i = lsb.bit_length() - 1
+            m ^= lsb
+            if (prereq_mask[i] & rem) == 0:
+                rm |= lsb
+        return rm
+
+    full_mask = (1 << n) - 1
+    root_ready = get_ready_mask(full_mask)
+    root_lb = compute_lb(full_mask, root_ready)
+
+    if root_lb >= best_ub:
+        return ScheduleResult(
+            status="optimal",
+            semesters=best_sems,
+            total_semesters=best_ub,
+            lb=best_ub,
+            ub=best_ub,
+            gap=0.0,
+            runtime_ms=(time.perf_counter() - t0) * 1000.0,
+            algorithm="branch_and_bound",
+            stop_reason="root_lb_equals_ub",
+            nodes_explored=1,
+        )
+
+    deadline = t0 + time_limit_s
+    nodes_explored = 0
+    timed_out = False
+    # failed_budget[rem] = largest remaining budget already proven impossible for `rem`
+    failed_budget: dict[int, int] = {}
+
+    def can_finish(rem: int, budget: int, path: list[int]) -> bool:
+        nonlocal nodes_explored, timed_out
+        if rem == 0:
+            return True
+        if budget <= 0:
+            return False
+        if failed_budget.get(rem, 0) >= budget:
+            return False
+
+        nodes_explored += 1
+        if (nodes_explored & 1023) == 0 and time.perf_counter() >= deadline:
+            timed_out = True
+            return False
+
+        ready_mask = get_ready_mask(rem)
+        if compute_lb(rem, ready_mask) > budget:
+            if budget > failed_budget.get(rem, 0):
+                failed_budget[rem] = budget
+            return False
+
+        ready_cnt = ready_mask.bit_count()
+        # Dominance rule 1: if ready_cnt <= k, taking all ready jobs strictly dominates.
+        if ready_cnt <= k:
+            path.append(ready_mask)
+            if can_finish(rem ^ ready_mask, budget - 1, path):
+                return True
+            path.pop()
+            if not timed_out and budget > failed_budget.get(rem, 0):
+                failed_budget[rem] = budget
+            return False
+
+        # Dominance rule 3: any ready node with tail[i] == budget MUST be scheduled now.
+        forced_mask = 0
+        forced_cnt = 0
+        free_nodes: list[int] = []
+        for i in node_priority:
+            bit = 1 << i
+            if not (ready_mask & bit):
+                continue
+            if tail[i] > budget:
+                if budget > failed_budget.get(rem, 0):
+                    failed_budget[rem] = budget
+                return False
+            if tail[i] == budget:
+                forced_mask |= bit
+                forced_cnt += 1
+            else:
+                free_nodes.append(i)
+
+        if forced_cnt > k:
+            if budget > failed_budget.get(rem, 0):
+                failed_budget[rem] = budget
+            return False
+
+        slots = k - forced_cnt
+        if slots == 0:
+            path.append(forced_mask)
+            if can_finish(rem ^ forced_mask, budget - 1, path):
+                return True
+            path.pop()
+            if not timed_out and budget > failed_budget.get(rem, 0):
+                failed_budget[rem] = budget
+            return False
+
+        # Dominance rule 4 (Symmetry breaking): group free ready nodes by identical (succ_mask[i] & rem)
+        groups_dict: dict[int, list[int]] = {}
+        for i in free_nodes:
+            sig = succ_mask[i] & rem
+            if sig not in groups_dict:
+                groups_dict[sig] = [i]
+            else:
+                groups_dict[sig].append(i)
+        groups = list(groups_dict.values())
+
+        # Prefix masks per group (taking 0..len(g) nodes from each group in canonical order)
+        group_prefixes: list[list[int]] = []
+        for g in groups:
+            prefs = [0]
+            acc = 0
+            for node in g:
+                acc |= 1 << node
+                prefs.append(acc)
+            group_prefixes.append(prefs)
+
+        # Suffix sum of max available nodes in remaining groups
+        num_g = len(groups)
+        suffix_cap = [0] * (num_g + 1)
+        for idx in range(num_g - 1, -1, -1):
+            suffix_cap[idx] = suffix_cap[idx + 1] + len(groups[idx])
+
+        def choose_groups(g_idx: int, slots_left: int, acc_mask: int) -> bool:
+            if slots_left == 0:
+                chosen = forced_mask | acc_mask
+                path.append(chosen)
+                if can_finish(rem ^ chosen, budget - 1, path):
+                    return True
+                path.pop()
+                return False
+            if g_idx == num_g or suffix_cap[g_idx] < slots_left or timed_out:
+                return False
+
+            g_len = len(groups[g_idx])
+            max_take = min(g_len, slots_left)
+            min_take = max(0, slots_left - suffix_cap[g_idx + 1])
+            prefs = group_prefixes[g_idx]
+            # Try taking MORE from higher-priority groups first
+            for take in range(max_take, min_take - 1, -1):
+                if choose_groups(g_idx + 1, slots_left - take, acc_mask | prefs[take]):
+                    return True
+                if timed_out:
+                    return False
+            return False
+
+        if choose_groups(0, slots, 0):
+            return True
+
+        if not timed_out and budget > failed_budget.get(rem, 0):
+            failed_budget[rem] = budget
+        return False
+
+    # Iterative deepening from root_lb up to best_ub - 1
+    proven_lb = root_lb
+    for target in range(root_lb, best_ub):
+        sol_path: list[int] = []
+        if can_finish(full_mask, target, sol_path):
+            best_sems = tuple(
+                tuple(topo[i] for i in range(n) if (mask & (1 << i)))
+                for mask in sol_path
+            )
+            best_ub = target
+            proven_lb = target
+            return ScheduleResult(
+                status="optimal",
+                semesters=best_sems,
+                total_semesters=best_ub,
+                lb=proven_lb,
+                ub=best_ub,
+                gap=0.0,
+                runtime_ms=(time.perf_counter() - t0) * 1000.0,
+                algorithm="branch_and_bound",
+                stop_reason="exact_bnb_optimal",
+                nodes_explored=nodes_explored,
+            )
+        if timed_out:
+            return ScheduleResult(
+                status="feasible",
+                semesters=best_sems,
+                total_semesters=best_ub,
+                lb=proven_lb,
+                ub=best_ub,
+                gap=_compute_gap(proven_lb, best_ub),
+                runtime_ms=(time.perf_counter() - t0) * 1000.0,
+                algorithm="branch_and_bound",
+                stop_reason="time_limit_reached",
+                nodes_explored=nodes_explored,
+            )
+        proven_lb = target + 1
+
+    # Proved target = best_ub - 1 is impossible -> best_ub is optimal!
+    return ScheduleResult(
+        status="optimal",
+        semesters=best_sems,
+        total_semesters=best_ub,
+        lb=best_ub,
+        ub=best_ub,
+        gap=0.0,
+        runtime_ms=(time.perf_counter() - t0) * 1000.0,
+        algorithm="branch_and_bound",
+        stop_reason="exact_bnb_proved_ub_optimal",
+        nodes_explored=nodes_explored,
+    )
+
+
+def _solve_general_bnb_on_compiled(
+    sub: _CompiledSubproblem,
+    constraints: ScheduleConstraints,
+    best_ub_in: int | None,
+    deadline: float,
+) -> tuple[list[tuple[str, ...]] | None, int, bool, int]:
+    """Run constrained B&B on a compiled subproblem.
+
+    Returns (best_semesters_or_None, proven_lb, timed_out, nodes_explored).
+    """
+    full_mask = sub.full_mask
+    if full_mask == 0:
+        return [], 0, False, 1
+
+    root_lb = _admissible_lb_general(sub, full_mask, 1, constraints)
+    if best_ub_in is not None and root_lb >= best_ub_in:
+        return None, root_lb, False, 1
+
+    # Initial heuristic UB for this subproblem
+    heur_sems = _run_list_on_compiled(sub, constraints)
+    best_sems: list[tuple[str, ...]] | None = None
+    best_ub = best_ub_in
+    if heur_sems is not None:
+        if best_ub is None or len(heur_sems) < best_ub:
+            best_sems = heur_sems
+            best_ub = len(heur_sems)
+
+    if best_ub is not None and root_lb >= best_ub:
+        return best_sems, root_lb, False, 1
+
+    items = sub.items
+    max_courses = constraints.max_courses
+    max_credits = constraints.max_credits
+    max_min_term = max((it.min_term for it in items), default=1)
+    max_allowed_term = max_min_term + 2 * len(items) + 4
+
+    nodes_explored = 0
+    timed_out = False
+    any_truncated = False
+    # visited[(rem_mask, term_parity)] = earliest term already explored (completely, without timeout/truncation)
+    visited: dict[tuple[int, TermParity], tuple[int, int]] = {}
+
+    def generate_maximal_subsets(
+        rem_mask: int,
+        term: int,
+        cur_p: TermParity,
+    ) -> tuple[list[int], bool]:
+        """Generate maximal valid bitmasks of items schedulable in `term`, plus truncated flag."""
+        nonlocal timed_out
+        tail_p = sub.tail_by_parity[cur_p]
+        ready_items: list[tuple[int, int, int, int]] = []  # (item_idx, pack_mask, pack_size, pack_credits)
+        mask = rem_mask
+        while mask:
+            lsb = mask & -mask
+            i = lsb.bit_length() - 1
+            mask ^= lsb
+            pack = _coreq_pack_for_item(sub, i, rem_mask, term, cur_p)
+            if pack is None:
+                continue
+            p_size = 0
+            p_credits = 0
+            pm = pack
+            while pm:
+                plsb = pm & -pm
+                j = plsb.bit_length() - 1
+                pm ^= plsb
+                p_size += items[j].size
+                p_credits += items[j].credits
+            if max_courses is not None and p_size > max_courses:
+                continue
+            if max_credits is not None and p_credits > max_credits:
+                continue
+            ready_items.append((i, pack, p_size, p_credits))
+
+        if not ready_items:
+            return [], False
+
+        ready_items.sort(
+            key=lambda entry: (
+                -tail_p[entry[0]],
+                -len(sub.strict_succ[entry[0]]),
+                -items[entry[0]].credits,
+                entry[0],
+            )
+        )
+
+        # Quick shortcut: if ALL ready items fit together, taking all strictly dominates!
+        all_mask = 0
+        for _, pack, _, _ in ready_items:
+            all_mask |= pack
+        all_size = 0
+        all_credits = 0
+        am = all_mask
+        while am:
+            lsb = am & -am
+            j = lsb.bit_length() - 1
+            am ^= lsb
+            all_size += items[j].size
+            all_credits += items[j].credits
+        if (max_courses is None or all_size <= max_courses) and (
+            max_credits is None or all_credits <= max_credits
+        ):
+            return [all_mask], False
+
+        # Backtrack to enumerate maximal feasible subsets; explicitly flag if capped or timed out
+        results: list[int] = []
+        seen_masks: set[int] = set()
+        k_len = len(ready_items)
+        truncated = False
+        subset_steps = 0
+
+        def dfs_subset(idx: int, cur_mask: int, cur_sz: int, cur_cr: int) -> None:
+            nonlocal truncated, subset_steps, timed_out
+            if truncated or timed_out:
+                return
+            subset_steps += 1
+            if (subset_steps & 511) == 0 and time.perf_counter() >= deadline:
+                timed_out = True
+                truncated = True
+                return
+            if len(results) >= 512:
+                truncated = True
+                return
+            if idx == k_len:
+                if cur_mask == 0 or cur_mask in seen_masks:
+                    return
+                # Verify maximality: no unpicked ready item's pack can still be added
+                for _ri, pack, _, _ in ready_items:
+                    if (pack & cur_mask) == pack:
+                        continue
+                    delta = pack & ~cur_mask
+                    ds, dc = 0, 0
+                    dm = delta
+                    while dm:
+                        lsb = dm & -dm
+                        j = lsb.bit_length() - 1
+                        dm ^= lsb
+                        ds += items[j].size
+                        dc += items[j].credits
+                    if (max_courses is None or cur_sz + ds <= max_courses) and (
+                        max_credits is None or cur_cr + dc <= max_credits
+                    ):
+                        return
+                seen_masks.add(cur_mask)
+                results.append(cur_mask)
+                return
+
+            _ri, pack, _, _ = ready_items[idx]
+            if (pack & cur_mask) == pack:
+                dfs_subset(idx + 1, cur_mask, cur_sz, cur_cr)
+                return
+
+            delta = pack & ~cur_mask
+            ds, dc = 0, 0
+            dm = delta
+            while dm:
+                lsb = dm & -dm
+                j = lsb.bit_length() - 1
+                dm ^= lsb
+                ds += items[j].size
+                dc += items[j].credits
+
+            if (max_courses is None or cur_sz + ds <= max_courses) and (
+                max_credits is None or cur_cr + dc <= max_credits
+            ):
+                dfs_subset(idx + 1, cur_mask | delta, cur_sz + ds, cur_cr + dc)
+            dfs_subset(idx + 1, cur_mask, cur_sz, cur_cr)
+
+        dfs_subset(0, 0, 0, 0)
+        return results, truncated
+
+    path: list[int] = []
+
+    def dfs(rem_mask: int, term: int, empty_streak: int) -> None:
+        nonlocal best_sems, best_ub, nodes_explored, timed_out, any_truncated
+        if timed_out:
+            return
+        if rem_mask == 0:
+            total = term - 1
+            if best_ub is None or total < best_ub:
+                best_ub = total
+                sems_built: list[tuple[str, ...]] = []
+                for m_bits in path:
+                    t_courses: list[str] = []
+                    cm = m_bits
+                    while cm:
+                        lsb = cm & -cm
+                        j = lsb.bit_length() - 1
+                        cm ^= lsb
+                        t_courses.extend(items[j].courses)
+                    sems_built.append(tuple(t_courses))
+                best_sems = sems_built
+            return
+
+        if term > max_allowed_term:
+            return
+
+        nodes_explored += 1
+        if (nodes_explored & 255) == 0 and time.perf_counter() >= deadline:
+            timed_out = True
+            return
+
+        lb_rem = _admissible_lb_general(sub, rem_mask, term, constraints)
+        if best_ub is not None and (term - 1) + lb_rem >= best_ub:
+            return
+
+        cur_p = _term_parity(term, constraints.start_term_parity)
+        state_key = (rem_mask, cur_p)
+        cur_ub_val = best_ub if best_ub is not None else 10**9
+        prev = visited.get(state_key)
+        if prev is not None and prev[0] <= term and prev[1] >= cur_ub_val:
+            return
+
+        subsets, truncated = generate_maximal_subsets(rem_mask, term, cur_p)
+        if truncated:
+            any_truncated = True
+        if not subsets:
+            if term > max_min_term and empty_streak >= 1:
+                return
+            path.append(0)
+            dfs(rem_mask, term + 1, empty_streak + 1)
+            path.pop()
+        else:
+            for chosen in subsets:
+                path.append(chosen)
+                dfs(rem_mask ^ chosen, term + 1, 0)
+                path.pop()
+                if timed_out:
+                    return
+                if best_ub is not None and (term - 1) + lb_rem >= best_ub:
+                    break
+
+        if not timed_out and not truncated:
+            visited[state_key] = (term, best_ub if best_ub is not None else 10**9)
+
+    dfs(full_mask, 1, 0)
+
+    incomplete = timed_out or any_truncated
+    if incomplete:
+        return best_sems, root_lb, True, nodes_explored
+    if best_sems is None:
+        return None, best_ub if best_ub is not None else root_lb, False, nodes_explored
+    return best_sems, len(best_sems), False, nodes_explored
+
+
+def schedule_branch_and_bound(
+    curriculum: Curriculum,
+    constraints: ScheduleConstraints,
+    passed: AbstractSet[str] = frozenset(),
+    time_limit_s: float = 5.0,
+) -> ScheduleResult:
+    """T3/F3: Exact Branch & Bound with simultaneous elective selection and M4 metadata."""
+    t0 = time.perf_counter()
+    cmap = curriculum.course_map()
+    passed_set = set(passed) & set(cmap.keys())
+    if constraints.max_courses is not None and constraints.max_courses <= 0:
+        if any(c.code not in passed_set for c in curriculum.courses):
+            return _infeasible_result("branch_and_bound", t0, "Số môn tối đa mỗi kỳ phải >= 1.")
+    if constraints.max_credits is not None and constraints.max_credits <= 0:
+        if any(c.code not in passed_set for c in curriculum.courses):
+            return _infeasible_result("branch_and_bound", t0, "Số tín chỉ tối đa mỗi kỳ phải >= 1.")
+
+    mandatory, group_specs, err = _prepare_elective_options(curriculum, passed_set, constraints)
+    if err is not None:
+        return _infeasible_result("branch_and_bound", t0, err)
+
+    mandatory_sub, err_m = _compile_subproblem(curriculum, mandatory, constraints)
+    if err_m is not None or mandatory_sub is None:
+        return _infeasible_result("branch_and_bound", t0, err_m or "Không khả thi.")
+
+    if not group_specs:
+        if not mandatory:
+            return _empty_result("branch_and_bound", t0)
+        # Fast path for pure P | prec, p_j=1 | C_max
+        if _is_pure_unit_dag(curriculum, mandatory, constraints):
+            active_list = [c.code for c in curriculum.courses if c.code in mandatory]
+            return _solve_pure_unit_bnb(curriculum, active_list, constraints.max_courses, t0, time_limit_s)
+
+        sems, proven_lb, timed_out, nodes = _solve_general_bnb_on_compiled(
+            mandatory_sub, constraints, None, t0 + time_limit_s
+        )
+        if sems is None:
+            if timed_out:
+                return ScheduleResult(
+                    status="timeout",
+                    semesters=(),
+                    total_semesters=0,
+                    lb=proven_lb,
+                    ub=None,
+                    gap=None,
+                    runtime_ms=(time.perf_counter() - t0) * 1000.0,
+                    algorithm="branch_and_bound",
+                    stop_reason="time_limit_no_incumbent",
+                    nodes_explored=nodes,
+                )
+            return _infeasible_result(
+                "branch_and_bound", t0, "Không tồn tại lịch hợp lệ thỏa mãn ràng buộc.", nodes
+            )
+        total = len(sems)
+        status: SolveStatus = "optimal" if (not timed_out or proven_lb >= total) else "feasible"
+        lb_out = total if status == "optimal" else proven_lb
+        return ScheduleResult(
+            status=status,
+            semesters=tuple(sems),
+            total_semesters=total,
+            lb=lb_out,
+            ub=total,
+            gap=_compute_gap(lb_out, total),
+            runtime_ms=(time.perf_counter() - t0) * 1000.0,
+            algorithm="branch_and_bound",
+            stop_reason="exact_bnb_optimal" if status == "optimal" else "time_limit_reached",
+            nodes_explored=nodes,
+        )
+
+    # Simultaneous elective group selection (G_j, m_j)
+    total_combos = 1
+    for _, needed, cands in group_specs:
+        total_combos *= math.comb(len(cands), needed)
+
+    deadline = t0 + time_limit_s
+    global_lb = _global_elective_lb(curriculum, mandatory_sub, group_specs, constraints)
+
+    # Seed best incumbent from list heuristic
+    heur_res = schedule_list_heuristic(curriculum, constraints, passed=passed_set)
+    best_sems: tuple[tuple[str, ...], ...] | None = (
+        heur_res.semesters if heur_res.status in ("optimal", "feasible") else None
+    )
+    best_ub: int | None = heur_res.total_semesters if best_sems is not None else None
+    total_nodes = 0
+
+    if best_ub is not None and global_lb >= best_ub:
+        return ScheduleResult(
+            status="optimal",
+            semesters=best_sems or (),
+            total_semesters=best_ub,
+            lb=best_ub,
+            ub=best_ub,
+            gap=0.0,
+            runtime_ms=(time.perf_counter() - t0) * 1000.0,
+            algorithm="branch_and_bound",
+            stop_reason="global_lb_equals_ub",
+            nodes_explored=1,
+        )
+
+    per_group_combos = [list(itertools.combinations(cands, needed)) for _, needed, cands in group_specs]
+    exhaustive = total_combos <= 250
+    any_timed_out = False
+    combo_lbs: list[int] = []
+
+    seen_active: set[frozenset[str]] = set()
+    evaluated_combos = 0
+    max_combos_to_try = total_combos if exhaustive else 64
+
+    # Compile candidate active sets up to budget, sorted by lower bound
+    compiled_candidates: list[tuple[int, int, _CompiledSubproblem]] = []
+    for prod in itertools.product(*per_group_combos):
+        picks: set[str] = set()
+        for tup in prod:
+            picks.update(tup)
+        active_set = _closure_under_deps(cmap, mandatory | picks, passed_set, constraints.use_coreqs)
+        key = frozenset(active_set)
+        if key in seen_active:
+            continue
+        seen_active.add(key)
+        sub, err_c = _compile_subproblem(curriculum, active_set, constraints)
+        if err_c is not None or sub is None:
+            continue
+        c_lb = _admissible_lb_general(sub, sub.full_mask, 1, constraints)
+        compiled_candidates.append((c_lb, sub.total_credits, sub))
+        evaluated_combos += 1
+        if evaluated_combos >= max_combos_to_try:
+            break
+
+    compiled_candidates.sort(key=lambda x: (x[0], x[1]))
+
+    for c_lb, _cr, sub in compiled_candidates:
+        if time.perf_counter() >= deadline:
+            any_timed_out = True
+            combo_lbs.append(c_lb)
+            break
+        if best_ub is not None and c_lb >= best_ub:
+            combo_lbs.append(c_lb)
+            continue
+
+        sems_c, lb_c, to_c, nodes_c = _solve_general_bnb_on_compiled(
+            sub, constraints, best_ub, deadline
+        )
+        total_nodes += nodes_c
+        combo_lbs.append(lb_c)
+        if sems_c is not None and (best_ub is None or len(sems_c) < best_ub):
+            best_sems = tuple(sems_c)
+            best_ub = len(sems_c)
+        if to_c:
+            any_timed_out = True
+            break
+
+    if best_sems is None or best_ub is None:
+        if any_timed_out or not exhaustive:
+            return ScheduleResult(
+                status="timeout",
+                semesters=(),
+                total_semesters=0,
+                lb=global_lb,
+                ub=None,
+                gap=None,
+                runtime_ms=(time.perf_counter() - t0) * 1000.0,
+                algorithm="branch_and_bound",
+                stop_reason="time_limit_or_combo_budget_no_incumbent",
+                nodes_explored=total_nodes,
+            )
+        return _infeasible_result(
+            "branch_and_bound",
+            t0,
+            "Không có tổ hợp môn tự chọn nào thỏa mãn ràng buộc.",
+            total_nodes,
+        )
+
+    if exhaustive and not any_timed_out:
+        final_lb = best_ub
+        final_status: SolveStatus = "optimal"
+        stop_reason = "exact_simultaneous_electives_optimal"
+    else:
+        final_lb = max(global_lb, min(combo_lbs) if (exhaustive and combo_lbs) else global_lb)
+        if final_lb >= best_ub:
+            final_lb = best_ub
+            final_status = "optimal"
+            stop_reason = "global_lb_proved_optimal"
+        else:
+            final_status = "feasible"
+            stop_reason = "time_limit_or_combo_budget_reached"
+
+    return ScheduleResult(
+        status=final_status,
+        semesters=best_sems,
+        total_semesters=best_ub,
+        lb=final_lb,
+        ub=best_ub,
+        gap=_compute_gap(final_lb, best_ub),
+        runtime_ms=(time.perf_counter() - t0) * 1000.0,
+        algorithm="branch_and_bound",
+        stop_reason=stop_reason,
+        nodes_explored=total_nodes,
+    )
