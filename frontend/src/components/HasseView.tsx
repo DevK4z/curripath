@@ -20,6 +20,8 @@ export function HasseView({
 }: HasseViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cyRef = useRef<Core | null>(null);
+  const onToggleRef = useRef(onTogglePassed);
+  onToggleRef.current = onTogglePassed;
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
 
   const courseMap = useMemo(() => {
@@ -44,6 +46,20 @@ export function HasseView({
   }, [cycle]);
 
   const cycleNodeSet = useMemo(() => new Set(cycle ?? []), [cycle]);
+  const topologyKey = useMemo(() => {
+    const cKey = courses.map((c) => `${c.code}:${c.credits}:${c.elective_group ?? ''}`).join('|');
+    const eKey = hasse
+      ? hasse.hasse_edges.map(([u, v]) => `${u}->${v}`).join(',')
+      : courses.flatMap((c) => c.prereqs.map((p) => `${p}->${c.code}`)).join(',');
+    const lKey = hasse
+      ? Object.entries(hasse.layers)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([k, v]) => `${k}=${v}`)
+          .join(',')
+      : '';
+    const cycKey = (cycle ?? []).join('>');
+    return `${cKey}::${eKey}::${lKey}::${cycKey}`;
+  }, [courses, hasse?.hasse_edges, hasse?.layers, cycle]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -191,7 +207,7 @@ export function HasseView({
       const id = String(evt.target.id());
       setSelectedCode(id);
       if (!cycle) {
-        onTogglePassed(id);
+        onToggleRef.current(id);
       }
     });
 
@@ -204,7 +220,24 @@ export function HasseView({
       cy.destroy();
       cyRef.current = null;
     };
-  }, [courses, hasse, cycle, theme, courseMap, cycleEdgeSet, cycleNodeSet, onTogglePassed]);
+    // Intentionally rebuild Cytoscape only on topology or theme changes to preserve pan/zoom on status clicks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [topologyKey, theme]);
+
+  // Patch node completed/eligible/locked states in-place without resetting pan & zoom!
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy || !hasse) return;
+    cy.batch(() => {
+      cy.nodes().forEach((node) => {
+        const id = String(node.id());
+        const nextStatus = cycleNodeSet.has(id) ? 'cycle' : (hasse.status[id] ?? 'locked');
+        if (node.data('status') !== nextStatus) {
+          node.data('status', nextStatus);
+        }
+      });
+    });
+  }, [hasse?.status, cycleNodeSet]);
 
   const selectedCourse = selectedCode ? courseMap.get(selectedCode) ?? null : null;
 

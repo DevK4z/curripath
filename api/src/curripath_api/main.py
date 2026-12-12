@@ -110,6 +110,19 @@ def _curriculum_to_summary(cid: str, cur: Curriculum, is_builtin: bool) -> Curri
     )
 
 
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
+async def _read_bounded_upload(file: UploadFile) -> bytes:
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Tệp tải lên vượt quá giới hạn tối đa 10 MB.",
+        )
+    return raw
+
+
 def _parse_uploaded_curriculum(
     filename: str, raw: bytes, name: str, institution: str
 ) -> Curriculum:
@@ -160,6 +173,11 @@ def _resolve_curriculum(
                         for i in exc.issues
                     ],
                 },
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"message": f"Không đọc được dữ liệu CTĐT tùy chỉnh: {exc}"},
             ) from exc
 
     loaded = db.load_curriculum(curriculum_id)
@@ -298,7 +316,7 @@ def create_app(db_path: Path | None = None, data_dir: Path | None = None) -> Fas
         name: str = Form("CTĐT tải lên"),
         institution: str = Form(""),
     ) -> ValidateCurriculumResponse:
-        raw = await file.read()
+        raw = await _read_bounded_upload(file)
         cur = _parse_uploaded_curriculum(file.filename or "upload.csv", raw, name, institution)
         nodes = [c.code for c in cur.courses]
         strict_edges = [(p, c.code) for c in cur.courses for p in c.prereqs]
@@ -341,7 +359,7 @@ def create_app(db_path: Path | None = None, data_dir: Path | None = None) -> Fas
         institution: str = Form(""),
         _staff: dict[str, Any] = Depends(require_staff),
     ) -> CurriculumSummaryOut:
-        raw = await file.read()
+        raw = await _read_bounded_upload(file)
         cur = _parse_uploaded_curriculum(file.filename or "upload.csv", raw, name, institution)
         nodes = [c.code for c in cur.courses]
         strict_edges = [(p, c.code) for c in cur.courses for p in c.prereqs]
@@ -440,6 +458,18 @@ def create_app(db_path: Path | None = None, data_dir: Path | None = None) -> Fas
         cur = _resolve_curriculum(
             db, curriculum_id, body.custom_csv, body.custom_name, body.custom_institution
         )
+        nodes = [c.code for c in cur.courses]
+        strict_edges = [(p, c.code) for c in cur.courses for p in c.prereqs]
+        weak_edges = [(co, c.code) for c in cur.courses for co in c.coreqs]
+        cyc = find_mixed_cycle(nodes, strict_edges, weak_edges)
+        if cyc is not None:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "message": f"CTĐT chứa chu trình tiên quyết/song hành: {' → '.join(cyc)}",
+                    "cycle": cyc,
+                },
+            )
         passed_set = set(body.passed)
         target = set(body.target_skills)
         greedy = recommend_electives_greedy(
@@ -452,7 +482,13 @@ def create_app(db_path: Path | None = None, data_dir: Path | None = None) -> Fas
             electives_only=body.electives_only,
             time_limit_s=body.time_limit_s,
         )
-        missing = missing_prerequisites(cur, set(exact.selected_courses), passed=passed_set)
+        try:
+            missing = missing_prerequisites(cur, set(exact.selected_courses), passed=passed_set)
+        except CycleError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"message": str(exc), "cycle": exc.cycle},
+            ) from exc
         selected_set = set(exact.selected_courses)
 
         bipartite_edges: list[BipartiteEdgeOut] = []

@@ -766,7 +766,7 @@ def _run_list_on_compiled(
 
         if chosen_mask == 0:
             empty_streak += 1
-            if term >= max_min_term and empty_streak >= 2:
+            if term > max_min_term and empty_streak >= 2:
                 return None
             semesters.append(())
         else:
@@ -1372,15 +1372,17 @@ def _solve_general_bnb_on_compiled(
 
     nodes_explored = 0
     timed_out = False
-    # visited[(rem_mask, term_parity)] = earliest term already explored (without timeout) at current or looser UB
+    any_truncated = False
+    # visited[(rem_mask, term_parity)] = earliest term already explored (completely, without timeout/truncation)
     visited: dict[tuple[int, TermParity], tuple[int, int]] = {}
 
     def generate_maximal_subsets(
         rem_mask: int,
         term: int,
         cur_p: TermParity,
-    ) -> list[int]:
-        """Generate maximal valid bitmasks of items schedulable in `term`."""
+    ) -> tuple[list[int], bool]:
+        """Generate maximal valid bitmasks of items schedulable in `term`, plus truncated flag."""
+        nonlocal timed_out
         tail_p = sub.tail_by_parity[cur_p]
         ready_items: list[tuple[int, int, int, int]] = []  # (item_idx, pack_mask, pack_size, pack_credits)
         mask = rem_mask
@@ -1407,7 +1409,7 @@ def _solve_general_bnb_on_compiled(
             ready_items.append((i, pack, p_size, p_credits))
 
         if not ready_items:
-            return []
+            return [], False
 
         ready_items.sort(
             key=lambda entry: (
@@ -1434,15 +1436,26 @@ def _solve_general_bnb_on_compiled(
         if (max_courses is None or all_size <= max_courses) and (
             max_credits is None or all_credits <= max_credits
         ):
-            return [all_mask]
+            return [all_mask], False
 
-        # Backtrack to enumerate maximal feasible subsets (capped per node if huge)
+        # Backtrack to enumerate maximal feasible subsets; explicitly flag if capped or timed out
         results: list[int] = []
         seen_masks: set[int] = set()
         k_len = len(ready_items)
+        truncated = False
+        subset_steps = 0
 
         def dfs_subset(idx: int, cur_mask: int, cur_sz: int, cur_cr: int) -> None:
-            if len(results) >= 128:
+            nonlocal truncated, subset_steps, timed_out
+            if truncated or timed_out:
+                return
+            subset_steps += 1
+            if (subset_steps & 511) == 0 and time.perf_counter() >= deadline:
+                timed_out = True
+                truncated = True
+                return
+            if len(results) >= 512:
+                truncated = True
                 return
             if idx == k_len:
                 if cur_mask == 0 or cur_mask in seen_masks:
@@ -1490,12 +1503,12 @@ def _solve_general_bnb_on_compiled(
             dfs_subset(idx + 1, cur_mask, cur_sz, cur_cr)
 
         dfs_subset(0, 0, 0, 0)
-        return results
+        return results, truncated
 
     path: list[int] = []
 
     def dfs(rem_mask: int, term: int, empty_streak: int) -> None:
-        nonlocal best_sems, best_ub, nodes_explored, timed_out
+        nonlocal best_sems, best_ub, nodes_explored, timed_out, any_truncated
         if timed_out:
             return
         if rem_mask == 0:
@@ -1534,9 +1547,11 @@ def _solve_general_bnb_on_compiled(
         if prev is not None and prev[0] <= term and prev[1] >= cur_ub_val:
             return
 
-        subsets = generate_maximal_subsets(rem_mask, term, cur_p)
+        subsets, truncated = generate_maximal_subsets(rem_mask, term, cur_p)
+        if truncated:
+            any_truncated = True
         if not subsets:
-            if term >= max_min_term and empty_streak >= 1:
+            if term > max_min_term and empty_streak >= 1:
                 return
             path.append(0)
             dfs(rem_mask, term + 1, empty_streak + 1)
@@ -1551,12 +1566,13 @@ def _solve_general_bnb_on_compiled(
                 if best_ub is not None and (term - 1) + lb_rem >= best_ub:
                     break
 
-        if not timed_out:
+        if not timed_out and not truncated:
             visited[state_key] = (term, best_ub if best_ub is not None else 10**9)
 
     dfs(full_mask, 1, 0)
 
-    if timed_out:
+    incomplete = timed_out or any_truncated
+    if incomplete:
         return best_sems, root_lb, True, nodes_explored
     if best_sems is None:
         return None, best_ub if best_ub is not None else root_lb, False, nodes_explored
@@ -1715,7 +1731,7 @@ def schedule_branch_and_bound(
             break
 
     if best_sems is None or best_ub is None:
-        if any_timed_out:
+        if any_timed_out or not exhaustive:
             return ScheduleResult(
                 status="timeout",
                 semesters=(),
@@ -1725,7 +1741,7 @@ def schedule_branch_and_bound(
                 gap=None,
                 runtime_ms=(time.perf_counter() - t0) * 1000.0,
                 algorithm="branch_and_bound",
-                stop_reason="time_limit_no_incumbent",
+                stop_reason="time_limit_or_combo_budget_no_incumbent",
                 nodes_explored=total_nodes,
             )
         return _infeasible_result(

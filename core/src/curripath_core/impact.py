@@ -32,9 +32,12 @@ def analyze_failure_impact(
     if not failed_courses:
         raise ValueError("Cần chọn ít nhất một học phần bị trượt để phân tích tác động.")
 
+    cmap = curriculum.course_map()
     baseline_term: dict[str, int] = {}
     for t_idx, sem in enumerate(baseline.semesters, start=1):
         for code in sem:
+            if code not in cmap:
+                raise ValueError(f"Học phần '{code}' trong lộ trình gốc không thuộc chương trình đào tạo.")
             baseline_term[code] = t_idx
 
     unique_failed = tuple(dict.fromkeys(failed_courses))
@@ -46,7 +49,6 @@ def analyze_failure_impact(
     fail_term = max(baseline_term[c] for c in unique_failed)
 
     # Identify any strict descendants inside prefix terms (only possible if failed_courses span multiple terms)
-    cmap = curriculum.course_map()
     invalidated: set[str] = set(failed_set)
     changed = True
     while changed:

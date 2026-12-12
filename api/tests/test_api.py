@@ -242,3 +242,48 @@ def test_hasse_schedule_electives_impact_and_pdf_export(client: TestClient) -> N
     assert pdf_res.headers["content-type"].startswith("application/pdf")
     assert pdf_res.content.startswith(b"%PDF-")
     assert len(pdf_res.content) > 1500
+
+
+def test_review_regressions_pdf_xml_escape_api_422_and_jwt_hardening(client: TestClient) -> None:
+    """Regression for review #2 (PDF XML escape), #4 (electives cycle & impact unknown 422), #6 (JWT)."""
+    # #2: Special XML/HTML characters in PDF fields must not crash ReportLab (no 500)
+    pdf_special = client.post(
+        "/api/v1/export/pdf",
+        json={
+            "title": "<b>Unclosed & <script>Lộ trình A < B",
+            "curriculum_id": "vju_cse",
+            "semesters": [["CSE1002"]],
+            "passed": ["VJU2002"],
+            "student_name": "Nguyễn <A> & B",
+        },
+    )
+    assert pdf_special.status_code == 200
+    assert pdf_special.content.startswith(b"%PDF-")
+
+    # #4: Electives on cyclic custom CSV returns 422 (never 500)
+    cyclic_csv = "code,name,credits,prereqs,elective_group,skills\nA,A,3,B,G1,ml\nB,B,3,A,G1,nlp\n"
+    e_cyc = client.post(
+        "/api/v1/curricula/custom/electives",
+        json={"target_skills": ["ml"], "passed": [], "electives_only": True, "custom_csv": cyclic_csv},
+    )
+    assert e_cyc.status_code == 422
+
+    # #4: Impact with unknown course code in baseline_semesters returns 422 (never 500)
+    imp_bad = client.post(
+        "/api/v1/curricula/vju_cse/impact",
+        json={
+            "baseline_semesters": [["CSE1002", "UNKNOWN_COURSE"]],
+            "failed_courses": ["CSE1002"],
+        },
+    )
+    assert imp_bad.status_code == 422
+
+    # #6: Malformed JWT (alg=none or non-dict payload) returns 401 cleanly
+    import base64, json
+    bad_hdr = base64.urlsafe_b64encode(json.dumps({"alg": "none"}).encode()).decode().rstrip("=")
+    bad_pay = base64.urlsafe_b64encode(b"[]").decode().rstrip("=")
+    r_bad_jwt = client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {bad_hdr}.{bad_pay}.sig"},
+    )
+    assert r_bad_jwt.status_code == 401

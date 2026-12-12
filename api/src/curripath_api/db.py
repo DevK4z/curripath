@@ -6,9 +6,10 @@ import json
 import os
 import secrets
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from curripath_core import Curriculum, load_curriculum_csv
 
@@ -38,8 +39,11 @@ def verify_password(password: str, stored: str) -> bool:
     parts = stored.split("$")
     if len(parts) != 2:
         return False
-    salt = bytes.fromhex(parts[0])
-    expected = bytes.fromhex(parts[1])
+    try:
+        salt = bytes.fromhex(parts[0])
+        expected = bytes.fromhex(parts[1])
+    except ValueError:
+        return False
     actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 120_000)
     return hmac.compare_digest(actual, expected)
 
@@ -52,13 +56,19 @@ class Database:
         self._init_schema()
         self._seed_defaults()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(str(self.db_path), timeout=15.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def _init_schema(self) -> None:
         with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL;")
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS users (

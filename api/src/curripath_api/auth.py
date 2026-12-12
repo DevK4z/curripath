@@ -4,14 +4,23 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
+import secrets
 import time
 from typing import Any
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-JWT_SECRET = os.environ.get("CURRIPATH_JWT_SECRET", "curripath-vju-discrete-math-secret-2026")
+logger = logging.getLogger(__name__)
+
+_env_secret = os.environ.get("CURRIPATH_JWT_SECRET")
+if _env_secret:
+    JWT_SECRET = _env_secret
+else:
+    JWT_SECRET = secrets.token_urlsafe(32)
+    logger.warning("CURRIPATH_JWT_SECRET not set; using ephemeral per-process JWT secret.")
 JWT_TTL_SECONDS = 60 * 60 * 24  # 24 hours
 
 _bearer = HTTPBearer(auto_error=False)
@@ -51,15 +60,22 @@ def decode_access_token(token: str) -> dict[str, Any] | None:
     signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
     expected_sig = hmac.new(JWT_SECRET.encode("utf-8"), signing_input, hashlib.sha256).digest()
     try:
+        header_raw = json.loads(_b64url_decode(header_b64).decode("utf-8"))
+        if not isinstance(header_raw, dict) or header_raw.get("alg") != "HS256":
+            return None
         actual_sig = _b64url_decode(sig_b64)
         if not hmac.compare_digest(actual_sig, expected_sig):
             return None
-        payload: dict[str, Any] = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+        payload_raw = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+        if not isinstance(payload_raw, dict):
+            return None
+        exp = int(payload_raw.get("exp", 0))
+        sub = int(payload_raw.get("sub", -1))
     except Exception:
         return None
-    if int(payload.get("exp", 0)) < int(time.time()):
+    if sub <= 0 or exp < int(time.time()):
         return None
-    return payload
+    return payload_raw
 
 
 def get_optional_user(
@@ -72,7 +88,11 @@ def get_optional_user(
     if payload is None:
         return None
     db = request.app.state.db
-    user = db.get_user_by_id(int(payload["sub"]))
+    try:
+        user_id = int(payload["sub"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    user = db.get_user_by_id(user_id)
     return dict(user) if user is not None else None
 
 

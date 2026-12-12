@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import math
 from io import BytesIO, StringIO
 from typing import Any, Mapping, Sequence, cast
 
@@ -38,7 +39,24 @@ def _split_list(value: str) -> tuple[str, ...]:
     return tuple(parts)
 
 
-def validate_curriculum(curriculum: Curriculum) -> list[ValidationIssue]:
+def _parse_strict_int(raw: str) -> int:
+    """Parse an integer string (or exact Excel integer like '3.0'), rejecting floats like '3.5' and inf/nan."""
+    text = raw.strip()
+    if not text:
+        raise ValueError("empty")
+    try:
+        return int(text)
+    except ValueError:
+        f = float(text)
+        if not math.isfinite(f) or not f.is_integer():
+            raise ValueError(f"not an integer: {raw}")
+        return int(f)
+
+
+def validate_curriculum(
+    curriculum: Curriculum,
+    row_numbers: Sequence[int] | None = None,
+) -> list[ValidationIssue]:
     issues: list[ValidationIssue] = []
     seen_codes: set[str] = set()
     codes: set[str] = {c.code for c in curriculum.courses}
@@ -48,7 +66,8 @@ def validate_curriculum(curriculum: Curriculum) -> list[ValidationIssue]:
         issues.append(ValidationIssue(row=None, field="courses", message="Chương trình đào tạo phải có ít nhất một học phần."))
         return issues
 
-    for idx, course in enumerate(curriculum.courses, start=2):
+    for pos, course in enumerate(curriculum.courses):
+        idx = row_numbers[pos] if row_numbers is not None and pos < len(row_numbers) else pos + 2
         if not course.code:
             issues.append(ValidationIssue(row=idx, field="code", message="Thiếu mã học phần."))
         elif course.code in seen_codes:
@@ -109,7 +128,7 @@ def validate_curriculum(curriculum: Curriculum) -> list[ValidationIssue]:
 
 def _parse_rows(
     headers: Sequence[str],
-    rows: Sequence[Mapping[str, Any]],
+    rows: Sequence[tuple[int, Mapping[str, Any]]],
     extra_groups: Sequence[ElectiveGroup],
     name: str,
     institution: str,
@@ -123,9 +142,21 @@ def _parse_rows(
 
     issues: list[ValidationIssue] = []
     courses: list[Course] = []
-    inferred_groups: dict[str, ElectiveGroup] = {g.group_id: g for g in extra_groups}
+    course_row_nums: list[int] = []
+    inferred_groups: dict[str, ElectiveGroup] = {}
+    for g in extra_groups:
+        if g.group_id in inferred_groups:
+            issues.append(
+                ValidationIssue(
+                    row=None,
+                    field="elective_groups",
+                    message=f"Trùng mã nhóm tự chọn '{g.group_id}' trong trang elective_groups.",
+                )
+            )
+        else:
+            inferred_groups[g.group_id] = g
 
-    for row_num, raw_row in enumerate(rows, start=2):
+    for row_num, raw_row in rows:
         row = {k.strip().lower(): _clean(v) for k, v in raw_row.items() if k is not None}
         if not any(row.values()):
             continue
@@ -134,8 +165,8 @@ def _parse_rows(
         cname = row.get("name", "")
         credits_str = row.get("credits", "")
         try:
-            credits_val = int(float(credits_str)) if credits_str else -1
-        except ValueError:
+            credits_val = _parse_strict_int(credits_str) if credits_str else -1
+        except (ValueError, OverflowError):
             issues.append(ValidationIssue(row=row_num, field="credits", message=f"Số tín chỉ không hợp lệ: '{credits_str}'."))
             credits_val = 1
 
@@ -150,16 +181,16 @@ def _parse_rows(
         rec_term: int | None = None
         if rec_str:
             try:
-                rec_term = int(float(rec_str))
-            except ValueError:
+                rec_term = _parse_strict_int(rec_str)
+            except (ValueError, OverflowError):
                 issues.append(ValidationIssue(row=row_num, field="recommended_term", message=f"Học kỳ chuẩn không hợp lệ: '{rec_str}'."))
 
         group_id = row.get("elective_group", "") or None
         req_str = row.get("elective_required", "")
         if group_id and req_str:
             try:
-                req_val = int(float(req_str))
-            except ValueError:
+                req_val = _parse_strict_int(req_str)
+            except (ValueError, OverflowError):
                 issues.append(ValidationIssue(row=row_num, field="elective_required", message=f"Số môn yêu cầu không hợp lệ: '{req_str}'."))
             else:
                 if group_id not in inferred_groups:
@@ -186,6 +217,7 @@ def _parse_rows(
                 recommended_term=rec_term,
             )
         )
+        course_row_nums.append(row_num)
 
     curriculum = Curriculum(
         name=name,
@@ -193,17 +225,25 @@ def _parse_rows(
         courses=tuple(courses),
         elective_groups=tuple(inferred_groups.values()),
     )
-    issues.extend(validate_curriculum(curriculum))
+    issues.extend(validate_curriculum(curriculum, row_numbers=course_row_nums))
     if issues:
         raise CurriculumValidationError(issues)
     return curriculum
 
 
 def load_curriculum_csv(content: str | bytes, name: str = "Uploaded", institution: str = "") -> Curriculum:
-    text = content.decode("utf-8-sig") if isinstance(content, bytes) else content.lstrip("\ufeff")
+    if isinstance(content, bytes):
+        try:
+            text = content.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise CurriculumValidationError(
+                [ValidationIssue(row=None, field="file", message="Tệp CSV không đúng bảng mã UTF-8 hợp lệ.")]
+            ) from exc
+    else:
+        text = content.lstrip("\ufeff")
     reader = csv.DictReader(StringIO(text))
     headers = list(reader.fieldnames or [])
-    rows = list(reader)
+    rows = [(row_num, r) for row_num, r in enumerate(reader, start=2)]
     return _parse_rows(headers, rows, [], name=name, institution=institution)
 
 
@@ -223,11 +263,16 @@ def load_curriculum_xlsx(data: bytes, name: str = "Uploaded", institution: str =
         except StopIteration as exc:
             raise CurriculumValidationError([ValidationIssue(row=1, field="header", message="Trang tính rỗng.")]) from exc
         headers = [_clean(h) for h in header_tuple]
-        rows: list[dict[str, Any]] = []
-        for values in raw_iter:
+        rows: list[tuple[int, dict[str, Any]]] = []
+        for excel_row_num, values in enumerate(raw_iter, start=2):
             if not any(v is not None and str(v).strip() for v in values):
                 continue
-            rows.append({headers[i]: values[i] if i < len(values) else None for i in range(len(headers)) if headers[i]})
+            rows.append(
+                (
+                    excel_row_num,
+                    {headers[i]: values[i] if i < len(values) else None for i in range(len(headers)) if headers[i]},
+                )
+            )
 
         extra_groups: list[ElectiveGroup] = []
         if "elective_groups" in wb.sheetnames:
@@ -242,8 +287,8 @@ def load_curriculum_xlsx(data: bytes, name: str = "Uploaded", institution: str =
                 if not gid:
                     continue
                 try:
-                    req = int(float(g_map.get("required_count", "0") or "0"))
-                except ValueError as exc:
+                    req = _parse_strict_int(g_map.get("required_count", "0") or "0")
+                except (ValueError, OverflowError) as exc:
                     raise CurriculumValidationError(
                         [ValidationIssue(row=g_row_num, field="elective_groups", message=f"Số môn yêu cầu không hợp lệ cho nhóm '{gid}'.")]
                     ) from exc

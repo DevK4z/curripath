@@ -35,11 +35,13 @@ interface PlannerTabProps {
   forcedCourses: string[];
   config: PlannerConfig;
   schedule: ScheduleResponse | null;
+  scheduledStartParity: TermParity;
   user: UserInfo | null;
   savedPlans: SavedPlan[];
   onConfigChange: (next: PlannerConfig) => void;
   onRemoveForced: (code: string) => void;
-  onScheduleComputed: (res: ScheduleResponse) => void;
+  onScheduleComputed: (res: ScheduleResponse, startParityUsed: TermParity) => void;
+  onLoadPlan: (plan: SavedPlan) => void;
   onPlansChanged: () => void;
   onOpenAuth: () => void;
 }
@@ -57,11 +59,13 @@ export function PlannerTab({
   forcedCourses,
   config,
   schedule,
+  scheduledStartParity,
   user,
   savedPlans,
   onConfigChange,
   onRemoveForced,
   onScheduleComputed,
+  onLoadPlan,
   onPlansChanged,
   onOpenAuth,
 }: PlannerTabProps) {
@@ -94,7 +98,7 @@ export function PlannerTab({
         custom_name: curriculum.name,
         custom_institution: curriculum.institution,
       });
-      onScheduleComputed(res);
+      onScheduleComputed(res, config.startParity);
     } catch (err) {
       setError(formatApiError(err));
     } finally {
@@ -169,6 +173,10 @@ export function PlannerTab({
   }
 
   const badge = schedule ? STATUS_LABELS[schedule.status] ?? STATUS_LABELS.feasible : null;
+  const isPureUnitAlgo =
+    config.algorithm === 'unbounded_dp' ||
+    config.algorithm === 'hu' ||
+    config.algorithm === 'coffman_graham';
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -191,12 +199,16 @@ export function PlannerTab({
           </select>
         </label>
 
-        <label className="flex items-center gap-1.5">
+        <label
+          className={`flex items-center gap-1.5 ${config.algorithm === 'unbounded_dp' ? 'opacity-45' : ''}`}
+          title={config.algorithm === 'unbounded_dp' ? 'Unbounded DP giả định k = ∞' : undefined}
+        >
           <span className="text-[var(--text-secondary)]">Max môn (k)</span>
           <input
             type="number"
             min={1}
             max={20}
+            disabled={config.algorithm === 'unbounded_dp'}
             value={config.maxCourses}
             onChange={(e) =>
               onConfigChange({ ...config, maxCourses: Math.max(1, Number(e.target.value) || 1) })
@@ -205,12 +217,16 @@ export function PlannerTab({
           />
         </label>
 
-        <label className="flex items-center gap-1.5">
+        <label
+          className={`flex items-center gap-1.5 ${isPureUnitAlgo ? 'opacity-45' : ''}`}
+          title={isPureUnitAlgo ? 'Thuật toán lý thuyết này chỉ xét ràng buộc tiên quyết + số môn k' : undefined}
+        >
           <span className="text-[var(--text-secondary)]">Max TC (L)</span>
           <input
             type="number"
             min={3}
             max={40}
+            disabled={isPureUnitAlgo}
             value={config.maxCredits}
             onChange={(e) =>
               onConfigChange({ ...config, maxCredits: Math.max(3, Number(e.target.value) || 3) })
@@ -219,9 +235,10 @@ export function PlannerTab({
           />
         </label>
 
-        <label className="flex items-center gap-1.5">
+        <label className={`flex items-center gap-1.5 ${isPureUnitAlgo ? 'opacity-45' : ''}`}>
           <span className="text-[var(--text-secondary)]">Bắt đầu</span>
           <select
+            disabled={isPureUnitAlgo}
             value={config.startParity}
             onChange={(e) =>
               onConfigChange({ ...config, startParity: e.target.value as TermParity })
@@ -233,9 +250,10 @@ export function PlannerTab({
           </select>
         </label>
 
-        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+        <label className={`inline-flex items-center gap-1.5 cursor-pointer ${isPureUnitAlgo ? 'opacity-45' : ''}`}>
           <input
             type="checkbox"
+            disabled={isPureUnitAlgo}
             checked={config.useParity}
             onChange={(e) => onConfigChange({ ...config, useParity: e.target.checked })}
             className="accent-[var(--accent)]"
@@ -243,9 +261,10 @@ export function PlannerTab({
           <span>Chẵn/lẻ</span>
         </label>
 
-        <label className="inline-flex items-center gap-1.5 cursor-pointer">
+        <label className={`inline-flex items-center gap-1.5 cursor-pointer ${isPureUnitAlgo ? 'opacity-45' : ''}`}>
           <input
             type="checkbox"
+            disabled={isPureUnitAlgo}
             checked={config.useCoreqs}
             onChange={(e) => onConfigChange({ ...config, useCoreqs: e.target.checked })}
             className="accent-[var(--accent)]"
@@ -389,8 +408,8 @@ export function PlannerTab({
                   const termNum = idx + 1;
                   const termParity =
                     termNum % 2 === 1
-                      ? config.startParity
-                      : config.startParity === 'odd'
+                      ? scheduledStartParity
+                      : scheduledStartParity === 'odd'
                         ? 'even'
                         : 'odd';
                   const termCredits = schedule.official_comparison.per_term_credits[idx] ?? 0;
@@ -482,14 +501,24 @@ export function PlannerTab({
                       {p.curriculum_id} · {p.semesters.length} kỳ · {p.passed_courses.length} môn đã học
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeletePlan(p.id)}
-                    className="icon-button text-red-400"
-                    title="Xóa lộ trình"
-                  >
-                    <Trash2 size={13} />
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onLoadPlan(p)}
+                      className="viz-tool text-[11px] px-2 py-1"
+                      title="Khôi phục bảng điểm và lộ trình này"
+                    >
+                      Tải lại
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeletePlan(p.id)}
+                      className="icon-button text-red-400"
+                      title="Xóa lộ trình"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

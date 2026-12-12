@@ -47,6 +47,7 @@ export function CurriculumTab({
   cycle,
 }: CurriculumTabProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const staffFileRef = useRef<HTMLInputElement | null>(null);
   const [search, setSearch] = useState('');
   const [uploadName, setUploadName] = useState('');
   const [uploadInstitution, setUploadInstitution] = useState('');
@@ -104,7 +105,7 @@ export function CurriculumTab({
   const activeSummary = curricula.find((c) => c.id === activeCurriculum?.id);
 
   return (
-    <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[380px_1fr] gap-3 p-3 overflow-hidden">
+    <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[380px_1fr] gap-3 p-3 overflow-y-auto lg:overflow-hidden">
       {/* Left panel: Catalog, F1 Upload & Transcript checklist */}
       <aside className="workspace-pane flex flex-col min-h-0">
         <div className="editor-toolbar justify-between">
@@ -187,16 +188,24 @@ export function CurriculumTab({
                 {uploading ? 'Đang kiểm tra...' : 'Kiểm tra & xem thử'}
               </button>
               {user?.role === 'staff' && (
-                <label className="run-button h-7 px-2.5 text-xs cursor-pointer">
-                  <span>Lưu danh mục</span>
+                <>
                   <input
+                    ref={staffFileRef}
                     type="file"
                     accept=".csv,.xlsx"
                     className="hidden"
                     disabled={uploading}
                     onChange={(e) => void handleFileUpload(e, true)}
                   />
-                </label>
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => staffFileRef.current?.click()}
+                    className="run-button h-7 px-2.5 text-xs"
+                  >
+                    Lưu danh mục
+                  </button>
+                </>
               )}
             </div>
             {uploadMsg && (

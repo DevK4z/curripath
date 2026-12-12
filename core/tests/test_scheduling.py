@@ -358,3 +358,48 @@ def test_pure_bnb_k3_search_and_general_bnb_knapsack_and_coreq_sccs() -> None:
     assert schedule_branch_and_bound(cur_co, ScheduleConstraints(max_courses=2), passed={"X", "Y", "Z"}).total_semesters == 0
     assert schedule_branch_and_bound(cur_co, ScheduleConstraints(max_courses=0)).status == "infeasible"
     assert schedule_list_heuristic(cur_co, ScheduleConstraints(max_credits=0)).status == "infeasible"
+
+
+def test_review_regression_min_term_parity_and_wide_term_no_false_optimality() -> None:
+    """Regression for review #1 (no false optimal under subset cap) & #3 (min_term parity deadlock)."""
+    # #3: single odd-only course with min_term=2 under odd start -> valid in term 3 (odd)!
+    cur_min = Curriculum(
+        name="MinTermParity",
+        institution="T",
+        courses=(Course(code="X", name="OddOnly", credits=3, parity="odd"),),
+    )
+    c_min = ScheduleConstraints(
+        max_courses=2,
+        start_term_parity="odd",
+        min_term_for_course={"X": 2},
+        use_parity=True,
+    )
+    h_min = schedule_list_heuristic(cur_min, c_min)
+    b_min = schedule_branch_and_bound(cur_min, c_min)
+    assert h_min.status == "optimal"
+    assert h_min.total_semesters == 3
+    assert h_min.semesters == ((), (), ("X",))
+    assert b_min.status == "optimal"
+    assert b_min.total_semesters == 3
+    assert b_min.semesters == ((), (), ("X",))
+
+    # #1: wide term (>128 maximal subsets) must NEVER falsely certify optimal with LB > true OPT (5)
+    courses_wide = [Course(code=f"P{i}", name=f"P{i}", credits=2) for i in range(14)] + [
+        Course(code="Z1a", name="Z1a", credits=2),
+        Course(code="Z1b", name="Z1b", credits=2),
+        Course(code="Z2", name="Z2", credits=2, prereqs=("Z1a", "Z1b")),
+        Course(code="Q0", name="Q0", credits=12, parity="odd"),
+        Course(code="Q1", name="Q1", credits=2, prereqs=("Q0",), parity="odd"),
+        Course(code="Q2", name="Q2", credits=2, prereqs=("Q1",), parity="odd"),
+    ]
+    cur_wide = Curriculum(name="WideTerm", institution="T", courses=tuple(courses_wide))
+    c_wide = ScheduleConstraints(max_courses=10, max_credits=20, start_term_parity="odd", use_parity=True)
+    res_wide = schedule_branch_and_bound(cur_wide, c_wide, time_limit_s=1.0)
+    assert res_wide.status in ("optimal", "feasible")
+    # Admissible LB must NEVER exceed true optimum (5)!
+    assert res_wide.lb <= 5
+    if res_wide.status == "optimal":
+        assert res_wide.total_semesters == 5
+        assert res_wide.gap == 0.0
+    else:
+        assert res_wide.lb < res_wide.total_semesters

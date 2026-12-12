@@ -6,6 +6,7 @@ import {
   type HasseResponse,
   type SavedPlan,
   type ScheduleResponse,
+  type TermParity,
   type TokenResponse,
   type UserInfo,
 } from './api/client';
@@ -36,6 +37,7 @@ export default function App() {
   const [passed, setPassed] = useState<string[]>([]);
   const [forcedCourses, setForcedCourses] = useState<string[]>([]);
   const [schedule, setSchedule] = useState<ScheduleResponse | null>(null);
+  const [scheduledStartParity, setScheduledStartParity] = useState<TermParity>('odd');
   const [savedPlans, setSavedPlans] = useState<SavedPlan[]>([]);
 
   const [plannerConfig, setPlannerConfig] = useState<PlannerConfig>({
@@ -159,7 +161,51 @@ export default function App() {
 
   function handleSendToPlanner(courses: string[]) {
     setForcedCourses((prev) => Array.from(new Set([...prev, ...courses])));
+    setSchedule(null);
     setActiveTab('planner');
+  }
+
+  async function handleLoadSavedPlan(plan: SavedPlan) {
+    try {
+      let detail = activeCurriculum;
+      if (!detail || detail.id !== plan.curriculum_id) {
+        detail = await apiClient.getCurriculum(plan.curriculum_id);
+        setActiveCurriculum(detail);
+        setCycle(null);
+      }
+      setPassed(plan.passed_courses);
+      const cmap = new Map(detail.courses.map((c) => [c.code, c]));
+      const perTermCredits = plan.semesters.map((sem) =>
+        sem.reduce((acc, code) => acc + (cmap.get(code)?.credits ?? 0), 0),
+      );
+      const officialTerms = detail.courses
+        .map((c) => c.recommended_term)
+        .filter((t): t is number => t != null);
+      const officialMax = officialTerms.length > 0 ? Math.max(...officialTerms) : null;
+      setSchedule({
+        status: 'feasible',
+        semesters: plan.semesters,
+        total_semesters: plan.semesters.length,
+        lb: plan.semesters.length,
+        ub: plan.semesters.length,
+        gap: 0,
+        runtime_ms: 0,
+        algorithm: 'saved_plan',
+        stop_reason: `Khôi phục: ${plan.title}`,
+        nodes_explored: 0,
+        warning: null,
+        official_comparison: {
+          official_semesters: officialMax,
+          optimized_semesters: plan.semesters.length,
+          saved_semesters: officialMax != null ? officialMax - plan.semesters.length : null,
+          per_term_credits: perTermCredits,
+          total_scheduled_credits: perTermCredits.reduce((a, b) => a + b, 0),
+        },
+      });
+      setScheduledStartParity(plannerConfig.startParity);
+    } catch {
+      // Ignore if custom curriculum no longer exists
+    }
   }
 
   return (
@@ -206,13 +252,18 @@ export default function App() {
           forcedCourses={forcedCourses}
           config={plannerConfig}
           schedule={schedule}
+          scheduledStartParity={scheduledStartParity}
           user={user}
           savedPlans={savedPlans}
           onConfigChange={setPlannerConfig}
           onRemoveForced={(code) =>
             setForcedCourses((prev) => prev.filter((c) => c !== code))
           }
-          onScheduleComputed={setSchedule}
+          onScheduleComputed={(res, parityUsed) => {
+            setSchedule(res);
+            setScheduledStartParity(parityUsed);
+          }}
+          onLoadPlan={(plan) => void handleLoadSavedPlan(plan)}
           onPlansChanged={() => void refreshPlans()}
           onOpenAuth={() => setAuthOpen(true)}
         />

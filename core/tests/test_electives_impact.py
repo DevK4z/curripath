@@ -274,3 +274,18 @@ def test_impact_validation_errors_and_heuristic_mode() -> None:
     res_h = analyze_failure_impact(cur, base, ["A"], c, algorithm="list_heuristic")
     assert res_h.delay_semesters == 1
     assert res_h.new_semesters == 3
+
+    # Regression for review #4: unknown course in baseline raises ValueError (not KeyError)
+    from curripath_core.models import ScheduleResult
+    bad_base = ScheduleResult(
+        status="feasible",
+        semesters=(("A", "GHOST"), ("B",)),
+        total_semesters=2,
+        lb=2,
+        ub=2,
+        gap=0.0,
+        runtime_ms=0.0,
+        algorithm="baseline",
+    )
+    with pytest.raises(ValueError):
+        analyze_failure_impact(cur, bad_base, ["A"], c)

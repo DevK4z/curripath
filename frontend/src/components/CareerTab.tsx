@@ -195,7 +195,7 @@ export function CareerTab({ curriculum, passed, theme, onSendToPlanner }: Career
       : '1.00';
 
   return (
-    <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[440px_1fr] gap-3 p-3 overflow-hidden">
+    <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[440px_1fr] gap-3 p-3 overflow-y-auto lg:overflow-hidden">
       <aside className="workspace-pane flex flex-col min-h-0">
         <div className="editor-toolbar justify-between">
           <div className="flex items-center gap-2 text-xs font-semibold">

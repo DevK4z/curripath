@@ -3,6 +3,7 @@ from __future__ import annotations
 from io import BytesIO
 from pathlib import Path
 from typing import Sequence
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -133,16 +134,16 @@ def build_roadmap_pdf(
     passed_credits = sum(cmap[code].credits for code in passed if code in cmap)
 
     story: list[object] = []
-    story.append(Paragraph(title, title_style))
+    story.append(Paragraph(escape(title), title_style))
     meta_lines = [
-        f"<b>Chương trình đào tạo:</b> {curriculum.name} ({curriculum.institution})",
-        f"<b>Thuật toán tối ưu:</b> {algorithm} &nbsp;|&nbsp; "
+        f"<b>Chương trình đào tạo:</b> {escape(curriculum.name)} ({escape(curriculum.institution)})",
+        f"<b>Thuật toán tối ưu:</b> {escape(algorithm)} &nbsp;|&nbsp; "
         f"<b>Tổng số kỳ dự kiến:</b> {len(semesters)} kỳ &nbsp;|&nbsp; "
         f"<b>Tín chỉ xếp lịch:</b> {scheduled_credits} TC &nbsp;|&nbsp; "
         f"<b>Đã hoàn thành:</b> {len(passed)} môn ({passed_credits} TC)",
     ]
     if student_name:
-        meta_lines.insert(0, f"<b>Sinh viên:</b> {student_name}")
+        meta_lines.insert(0, f"<b>Sinh viên:</b> {escape(student_name)}")
     story.append(Paragraph("<br/>".join(meta_lines), meta_style))
 
     for idx, sem in enumerate(semesters, start=1):
@@ -164,16 +165,17 @@ def build_roadmap_pdf(
         for code in sem:
             course = cmap.get(code)
             if course is None:
-                rows.append([Paragraph(code, cell_style), Paragraph(code, cell_style), "0", "-", "-"])
+                esc_code = escape(code)
+                rows.append([Paragraph(esc_code, cell_style), Paragraph(esc_code, cell_style), "0", "-", "-"])
                 continue
             parity_label = {"odd": "Lẻ", "even": "Chẵn", "any": "Mọi kỳ"}[course.parity]
             prereqs_str = ", ".join(course.prereqs) if course.prereqs else "—"
             rows.append(
                 [
-                    Paragraph(course.code, cell_bold),
-                    Paragraph(course.name, cell_style),
+                    Paragraph(escape(course.code), cell_bold),
+                    Paragraph(escape(course.name), cell_style),
                     Paragraph(str(course.credits), cell_style),
-                    Paragraph(prereqs_str, cell_style),
+                    Paragraph(escape(prereqs_str), cell_style),
                     Paragraph(parity_label, cell_style),
                 ]
             )
@@ -198,7 +200,7 @@ def build_roadmap_pdf(
     if passed:
         story.append(Paragraph("Học phần đã hoàn thành (bảng điểm hiện tại)", section_style))
         passed_labels = [
-            f"{code} ({cmap[code].name})" if code in cmap else code for code in passed
+            escape(f"{code} ({cmap[code].name})" if code in cmap else code) for code in passed
         ]
         story.append(Paragraph(", ".join(passed_labels), cell_style))
 

@@ -156,3 +156,52 @@ def test_io_edge_cases_and_validation_branches() -> None:
     rt = load_curriculum_csv(curriculum_to_csv(ok))
     assert len(rt.courses) == 2
     assert rt.elective_groups[0].required_count == 1
+
+
+def test_review_regression_io_xlsx_row_numbers_floats_inf_and_utf8() -> None:
+    """Regression for review #5: blank Excel rows preserve row numbers; inf/3.5/bad UTF-8 fail cleanly."""
+    from io import BytesIO
+    import openpyxl
+
+    # Non-UTF-8 bytes raise CurriculumValidationError (not raw UnicodeDecodeError)
+    with pytest.raises(CurriculumValidationError):
+        load_curriculum_csv(b"\xff\xfe\x00bad")
+
+    # Fractional credits '3.5' and 'inf' raise CurriculumValidationError (never OverflowError/truncation)
+    with pytest.raises(CurriculumValidationError):
+        load_curriculum_csv("code,name,credits\nA,Frac,3.5\n")
+    with pytest.raises(CurriculumValidationError):
+        load_curriculum_csv("code,name,credits\nA,Inf,inf\n")
+
+    # XLSX with blank rows 3 & 4 before bad row 5 reports exact Excel row 5!
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "courses"
+    ws.append(["code", "name", "credits"])
+    ws.append(["A", "Valid", 3])
+    ws.append([None, None, None])
+    ws.append(["", "  ", ""])
+    ws.append(["B", "BadCredits", -2])
+    buf = BytesIO()
+    wb.save(buf)
+    with pytest.raises(CurriculumValidationError) as exc_info:
+        load_curriculum_xlsx(buf.getvalue())
+    assert any(i.row == 5 and i.field == "credits" for i in exc_info.value.issues)
+
+    # Duplicate elective_group id in XLSX elective_groups sheet is reported
+    wb2 = openpyxl.Workbook()
+    ws2 = wb2.active
+    assert ws2 is not None
+    ws2.title = "courses"
+    ws2.append(["code", "name", "credits", "elective_group"])
+    ws2.append(["E1", "Elec 1", 3, "G1"])
+    ws_g = wb2.create_sheet("elective_groups")
+    ws_g.append(["group_id", "required_count", "name"])
+    ws_g.append(["G1", 1, "First"])
+    ws_g.append(["G1", 1, "Dup"])
+    buf2 = BytesIO()
+    wb2.save(buf2)
+    with pytest.raises(CurriculumValidationError) as exc2:
+        load_curriculum_xlsx(buf2.getvalue())
+    assert any(i.field == "elective_groups" for i in exc2.value.issues)
