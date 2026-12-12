@@ -1,0 +1,110 @@
+from io import BytesIO
+import openpyxl
+import pytest
+
+from curripath_core.io import (
+    curriculum_to_csv,
+    load_curriculum_csv,
+    load_curriculum_xlsx,
+    validate_curriculum,
+)
+from curripath_core.models import (
+    Course,
+    Curriculum,
+    CurriculumValidationError,
+    ElectiveGroup,
+)
+
+
+def test_load_valid_csv_with_elective_groups_and_roundtrip() -> None:
+    csv_text = (
+        "code,name,credits,prereqs,coreqs,parity,elective_group,elective_required,skills,recommended_term\n"
+        "CS101,Nhap mon lap trinh,3,,,odd,,,python;logic,1\n"
+        "CS102,Cau truc du lieu,4,CS101,,even,,,dsa;python,2\n"
+        "EL1,Tri tue nhan tao,3,CS102,CS102,any,G1,1,ai;ml,5\n"
+        "EL2,An toan thong tin,3,CS102,,odd,G1,1,security,5\n"
+    )
+    cur = load_curriculum_csv(csv_text, name="Demo", institution="VJU")
+    assert cur.name == "Demo"
+    assert cur.institution == "VJU"
+    assert len(cur.courses) == 4
+    cmap = cur.course_map()
+    assert cmap["CS102"].prereqs == ("CS101",)
+    assert cmap["EL1"].coreqs == ("CS102",)
+    assert cmap["EL1"].skills == ("ai", "ml")
+    assert cmap["CS101"].recommended_term == 1
+    assert cur.elective_groups == (ElectiveGroup(group_id="G1", required_count=1),)
+    assert validate_curriculum(cur) == []
+
+    exported = curriculum_to_csv(cur)
+    reloaded = load_curriculum_csv(exported, name="Demo", institution="VJU")
+    assert reloaded == cur
+
+
+def test_csv_handles_utf8_bom_whitespace_and_blank_rows() -> None:
+    """Review Focus #3: Windows Excel UTF-8 BOM, stray spaces, and blank lines."""
+    raw = (
+        "\ufeff code , name , credits , prereqs , coreqs , parity , elective_group , skills , recommended_term \r\n"
+        "  MAT101 , Giai tich 1 , 3 , , , odd , , math , 1 \r\n"
+        " , , , , , , , , \r\n"
+        "\r\n"
+        "  MAT102 , Giai tich 2 , 3 , MAT101 , , even , , math;calculus , 2 \r\n"
+    ).encode("utf-8")
+    cur = load_curriculum_csv(raw, name="BOM Test")
+    assert [c.code for c in cur.courses] == ["MAT101", "MAT102"]
+    assert cur.courses[1].prereqs == ("MAT101",)
+    assert cur.courses[1].skills == ("math", "calculus")
+
+
+def test_xlsx_import_with_two_sheets_and_blank_rows() -> None:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "courses"
+    ws.append(["code", "name", "credits", "prereqs", "coreqs", "parity", "elective_group", "skills", "recommended_term"])
+    ws.append(["A", "Mon A", 3, None, None, "any", None, "s1", 1])
+    ws.append([None, None, None, None, None, None, None, None, None])
+    ws.append(["B", "Mon B", 3, "A", None, "even", "G1", "s2", 2])
+    ws.append(["C", "Mon C", 4, "A", None, "odd", "G1", "s3", 3])
+
+    ws2 = wb.create_sheet("elective_groups")
+    ws2.append(["group_id", "required_count", "name"])
+    ws2.append(["G1", 1, "Tu chon chuyen nganh"])
+
+    buf = BytesIO()
+    wb.save(buf)
+    cur = load_curriculum_xlsx(buf.getvalue(), name="ExcelDemo", institution="UET")
+    assert [c.code for c in cur.courses] == ["A", "B", "C"]
+    assert cur.elective_groups == (
+        ElectiveGroup(group_id="G1", required_count=1, name="Tu chon chuyen nganh"),
+    )
+
+
+def test_invalid_curriculum_reports_structured_validation_issues() -> None:
+    bad_csv = (
+        "code,name,credits,prereqs,coreqs,parity,elective_group,elective_required\n"
+        "A,Mon A,0,,,any,,\n"
+        "A,Trung ma,3,UNKNOWN,,invalid_parity,G1,5\n"
+    )
+    with pytest.raises(CurriculumValidationError) as exc:
+        load_curriculum_csv(bad_csv)
+    fields = {issue.field for issue in exc.value.issues}
+    assert "credits" in fields
+    assert "code" in fields
+    assert "parity" in fields
+    assert "prereqs" in fields
+
+
+def test_validate_curriculum_catches_self_prereq_and_excess_group_quota() -> None:
+    cur = Curriculum(
+        name="Bad",
+        institution="X",
+        courses=(
+            Course(code="A", name="A", credits=3, prereqs=("A",), elective_group="G1"),
+        ),
+        elective_groups=(ElectiveGroup(group_id="G1", required_count=2),),
+    )
+    issues = validate_curriculum(cur)
+    fields = {i.field for i in issues}
+    assert "prereqs" in fields
+    assert "elective_groups" in fields
