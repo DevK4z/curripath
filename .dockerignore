@@ -1,0 +1,14 @@
+.git/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.coverage
+frontend/node_modules/
+frontend/dist/
+lean/.lake/
+benchmarks/results/
+.curripath_data/
+*.db
+.DS_Store

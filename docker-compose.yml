@@ -1,5 +1,6 @@
 services:
   api:
+    image: curripath-api:latest
     build:
       context: .
       dockerfile: api/Dockerfile
@@ -17,6 +18,7 @@ services:
       retries: 3
 
   frontend:
+    image: curripath-frontend:latest
     build:
       context: .
       dockerfile: frontend/Dockerfile
