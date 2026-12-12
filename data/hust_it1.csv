@@ -24,10 +24,10 @@ IT3150,Project 1,2,IT3011;IT3100,,even,,,teamwork;software_design,4
 SSH1151,Tư tưởng Hồ Chí Minh,2,SSH1141,,even,,,humanities,4
 IT3160,Nhập môn Trí tuệ nhân tạo,3,IT3011;MI2020,,odd,,,ai;python;search,5
 IT3180,Nhập môn Công nghệ phần mềm,3,IT3100;IT3090,,odd,,,software_engineering;agile,5
-IT3190,Nhập môn Học máy và Khai phá dữ liệu,3,IT3160;MI2020;MI1141,,odd,,,ml;data_mining;python,5
+IT3190,Nhập môn Học máy và Khai phá dữ liệu,3,MI2020;MI1141,IT3160,odd,,,ml;data_mining;python,5
 IT4015,Nhập môn An toàn thông tin,3,IT3080;IT3020,,odd,,,security;cryptography,5
 IT4409,Công nghệ Web và Dịch vụ trực tuyến,3,IT3090;IT3080,,any,,,web;javascript;rest_api,5
-IT3930,Project 2,2,IT3150;IT3180,,odd,,,system_design;teamwork,5
+IT3930,Project 2,2,IT3150,IT3180,odd,,,system_design;teamwork,5
 IT4062,Lập trình mạng,3,IT3080;IT3070,,even,,,networking;sockets;c_cpp,6
 IT4172,Xử lý tín hiệu và Ảnh số,3,MI1131;IT3011,,even,,,computer_vision;signal_processing,6
 IT4593,Nhập môn Kỹ thuật truyền thông,3,IT3080,,even,,,networking;distributed_systems,6

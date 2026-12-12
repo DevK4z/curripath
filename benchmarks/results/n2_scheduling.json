@@ -1,0 +1,49 @@
+{
+  "benchmark": "N2_scheduling_and_setcover",
+  "seed": 20261212,
+  "system": {
+    "python": "3.15.2",
+    "platform": "macOS-15.8.3-arm64-arm-64bit-Mach-O",
+    "machine": "arm64"
+  },
+  "random_dags_1000": {
+    "num_graphs": 1000,
+    "node_range": [
+      8,
+      30
+    ],
+    "bnb_matches_cpsat": 1000,
+    "bnb_match_rate_pct": 100.0,
+    "bnb_proved_optimal": 1000,
+    "bnb_median_ms": 0.695,
+    "bnb_iqr_ms": 0.565,
+    "cpsat_median_ms": 2.052,
+    "cpsat_iqr_ms": 1.161,
+    "list_median_ms": 0.301,
+    "list_iqr_ms": 0.245,
+    "graham_max_ratio": 1.0,
+    "graham_median_ratio": 1.0,
+    "graham_violations": 0,
+    "cg_k2_total": 323,
+    "cg_k2_exact": 323,
+    "cg_k2_exact_pct": 100.0
+  },
+  "hu_forests_200": {
+    "num_forests": 200,
+    "hu_matches_cpsat": 200,
+    "hu_exact_pct": 100.0,
+    "hu_median_ms": 0.0989,
+    "hu_iqr_ms": 0.0543
+  },
+  "weighted_set_cover_200": {
+    "num_instances": 200,
+    "exact_proved_optimal": 200,
+    "greedy_max_ratio": 1.5,
+    "greedy_median_ratio": 1.0,
+    "chvatal_bound_violations": 0,
+    "greedy_median_ms": 0.0324,
+    "greedy_iqr_ms": 0.0134,
+    "exact_median_ms": 0.1133,
+    "exact_iqr_ms": 0.0864
+  }
+}

@@ -1,0 +1,127 @@
+# Đặc tả Toán học & Kiểm chứng Hình thức — CurriPath (Đề tài 05)
+
+Tài liệu này trình bày đầy đủ các hạng mục **M1–M7** cho bài toán **Lập lộ trình học tập theo quan hệ tiên quyết (CurriPath)** thuộc học phần *Toán rời rạc*, Trường Đại học Việt Nhật – ĐHQGHN.
+
+---
+
+## M1. Đặc tả Hình thức Mô hình Toán học
+
+Một chương trình đào tạo được biểu diễn bởi bộ $ \mathcal{C} = (C, R, Q, \text{tc}, \text{par}, \mathcal{G}, K) $:
+
+- $C$: tập hữu hạn học phần ($|C| = n$), mỗi học phần $c \in C$ có số tín chỉ $\text{tc}(c) \in \mathbb{Z}_{>0}$, quy luật kỳ mở $\text{par}(c) \in \{\text{any}, \text{odd}, \text{even}\}$, và tập kỹ năng đầu ra $K(c) \subseteq \mathcal{K}$.
+- $R \subseteq C \times C$: quan hệ **tiên quyết chặt** — $(u, v) \in R$ yêu cầu $s(u) < s(v)$ với $s : C' \to \mathbb{Z}_{\ge 1}$ là học kỳ xếp lịch.
+- $Q \subseteq C \times C$: quan hệ **học song hành** (corequisite) — $(u, v) \in Q$ yêu cầu $s(u) \le s(v)$.
+- $\mathcal{G} = \{(G_j, m_j)\}_{j=1}^q$: các nhóm học phần tự chọn $G_j \subseteq C$ với định mức bắt buộc $m_j \in \{0, \dots, |G_j|\}$.
+- $P \subseteq C$: tập học phần sinh viên **đã hoàn thành** (bảng điểm hiện tại).
+
+### Tính khả thi đồ thị (T1 & Chu trình hỗn hợp)
+Hệ ràng buộc thứ tự $R \cup Q$ trên tập môn chưa học $C \setminus P$ có nghiệm $s$ thỏa $s(u) < s(v)$ ($\forall (u,v) \in R$) và $s(u) \le s(v)$ ($\forall (u,v) \in Q$) **khi và chỉ khi** không tồn tại chu trình có hướng nào trong $R \cup Q$ chứa ít nhất một cạnh chặt thuộc $R$ (tương đương: không thành phần liên thông mạnh nào của $(C, R \cup Q)$ chứa cạnh của $R$). Hệ thống kiểm tra điều kiện này bằng thuật toán **Tarjan SCC** ($O(|V|+|E|)$) trong `curripath_core.graph.find_mixed_cycle`.
+
+### Rút gọn bắc cầu & Biểu đồ Hasse (T1, T7)
+Với DAG $G = (C, R)$:
+- Bao đóng bắc cầu $R^+$: tập mọi cặp $(u, v)$ sao cho có đường đi có hướng khác rỗng từ $u$ đến $v$.
+- Rút gọn bắc cầu (Hasse) $R^-$: tập cạnh tối giản sao cho $(R^-)^+ = R^+$.
+- **Định lý duy nhất (T7):** Trên mọi DAG hữu hạn, rút gọn bắc cầu $R^-$ là **duy nhất** và chính là tập cạnh trực tiếp không tồn tại đường đi độ dài $\ge 2$:
+  $$R^- = \{(u, v) \in R \mid \neg \exists w \in C : (u, w) \in R \land (w, v) \in R^+\}.$$
+- Cài đặt bitset theo thứ tự topo ngược (`dag_reduction_bitset`): với mỗi đỉnh $u$, tính `indirect[u] = OR_{w ∈ out(u)} reach[w]` và giữ lại $(u, v)$ khi và chỉ khi bit thứ $v$ trong `indirect[u]` bằng $0$. Độ phức tạp $O((|V|+|E|) \cdot |V|/w)$ (với độ rộng từ $w=64$ của số nguyên Python).
+
+### Bài toán Tối ưu Lộ trình Học kỳ (T2–T5, F3)
+Tìm tập học phần được chọn $S \subseteq C \setminus P$ và ánh xạ $s : S \to \{1, \dots, T\}$ tối thiểu hóa $T$ thỏa:
+1. Mọi môn bắt buộc và môn cưỡng bức ($c \in C_{\text{mand}} \cup F_{\text{forced}}$) thuộc $S$; mọi nhóm tự chọn $(G_j, m_j)$ thỏa $|(P \cup S) \cap G_j| \ge m_j$.
+2. Đóng theo tiên quyết & song hành: $\forall c \in S$, mọi $p \in \text{prereqs}(c) \setminus P$ thuộc $S$ với $s(p) < s(c)$, và mọi $q \in \text{coreqs}(c) \setminus P$ thuộc $S$ với $s(q) \le s(c)$.
+3. Giới hạn học kỳ: $\forall t \in \{1..T\}$, $|\{c \in S : s(c)=t\}| \le k$ và $\sum_{s(c)=t} \text{tc}(c) \le L$.
+4. Kỳ chẵn/lẻ: $\forall c \in S$, nếu $\text{par}(c) \ne \text{any}$ thì $\text{par}(c) = \text{parity}(t)$.
+
+### Bài toán Phủ Kỹ năng Nghề nghiệp — Weighted Set Cover (T6, F4)
+Cho tập kỹ năng mục tiêu $K^*$, đặt $K_{\text{rem}} = K^* \setminus \bigcup_{c \in P} K(c)$. Tìm tập học phần tự chọn $X$ tối thiểu hóa $\sum_{c \in X} \text{tc}(c)$ sao cho $\bigcup_{c \in X} K(c) \supseteq K_{\text{cov}}$, trong đó $K_{\text{cov}} = K_{\text{rem}} \cap \bigcup_{c \in E_{\text{avail}}} K(c)$ (các kỹ năng ngoài $K_{\text{cov}}$ được báo cáo minh bạch trong `uncoverable_skills`).
+
+### Bài toán Phân tích Tác động Trượt môn sau thi (F5)
+Khi sinh viên trượt tập môn $F$ ở kỳ $t_0$:
+- Toàn bộ các học phần đã qua trong các kỳ $1 \dots t_0$ được **giữ cố định tuyệt đối** (không kéo môn tương lai ngược về kỳ đã thi).
+- Bài toán hậu tố bắt đầu từ kỳ $t_0 + 1$ với tính chẵn/lẻ $\text{parity}(t_0 + 1)$. Nếu `allow_elective_substitution=False`, mọi môn $c \in F$ đều bắt buộc học lại; môn chỉ mở kỳ lẻ bị trượt ở kỳ lẻ tự động lùi sang $\ge t_0 + 2$.
+- Độ trễ tốt nghiệp: $\Delta = T_{\text{mới}} - T_{\text{gốc}}$. Nếu dùng heuristic và xuất hiện $\Delta < 0$ (nghịch lý Graham), hệ thống phát cảnh báo rõ ràng.
+
+---
+
+## M2. Bảy Bất biến Kiểm chứng bằng Property-Based Testing (Hypothesis)
+
+Tất cả 7 bất biến cốt lõi được kiểm chứng tự động bằng **Hypothesis** trong `core/tests/`:
+
+| # | Bất biến (Invariant) | Tập tin kiểm thử |
+|---|---|---|
+| 1 | Đồ thị $G$ không chu trình $\iff$ Kahn và DFS đều thành công và mọi cạnh $(u,v)$ thỏa $\text{pos}[u] < \text{pos}[v]$; có chu trình $\implies$ trích xuất được chu trình đóng hợp lệ nằm trong $E$. | `core/tests/test_graph.py` |
+| 2 | `warshall_matrix == warshall_bitset == dag_closure_bitset == nx.transitive_closure` trên mọi DAG ngẫu nhiên. | `core/tests/test_graph.py` |
+| 3 | Tính đúng đắn & duy nhất (T7) của rút gọn Hasse: $(R^-)^+ = R^+$, bỏ bất kỳ cạnh nào khỏi $R^-$ làm co hẹp bao đóng, và hoán vị nhãn đỉnh cho cùng tập cạnh $R^-$. | `core/tests/test_graph.py` |
+| 4 | Mọi lịch do B&B / Heuristic / Hu / Coffman–Graham sinh ra đều thỏa mãn mọi ràng buộc tiên quyết, song hành, $k$, $L$, chẵn/lẻ, định mức nhóm tự chọn; đồng thời $LB \le UB$ và $\text{gap} \ge 0$. | `core/tests/test_scheduling.py` |
+| 5 | B&B khớp **OR-Tools CP-SAT**, Coffman–Graham khớp OPT tại $k=2$, Hu khớp OPT trên rừng in-tree/out-tree, và List Heuristic thỏa cận Graham $H_{\text{list}} \le (2 - 1/k) \cdot \text{OPT}$. | `core/tests/test_scheduling.py` |
+| 6 | Weighted Set Cover: $\text{OPT}_{\text{exact}} \le \text{Cost}_{\text{greedy}} \le H(d) \cdot \text{OPT}_{\text{exact}}$ và cả hai phủ đủ mọi kỹ năng phủ được. | `core/tests/test_electives_impact.py` |
+| 7 | Phân tích trượt môn với B&B chính xác thỏa tính đơn điệu $\Delta \ge 0$ và giữ nguyên 100% học phần không trượt trong các kỳ $1 \dots t_0$. | `core/tests/test_electives_impact.py` |
+
+---
+
+## M3. Độ phức tạp & Tính NP-Hard
+
+| Thuật toán | Lớp bài toán | Độ phức tạp thời gian | Ghi chú lý thuyết |
+|---|---|---|---|
+| Kahn / DFS / Tarjan SCC (`graph.py`) | Kiểm tra DAG, chu trình hỗn hợp | $O(\|V\| + \|E\|)$ | Không dùng đệ quy Python (tránh tràn stack ở $n=5000$) |
+| Warshall ma trận (`warshall_matrix`) | Bao đóng bắc cầu tổng quát | $O(n^3)$ | Tham chiếu sách giáo khoa |
+| Reverse-Topo Bitset (`dag_reduction_bitset`) | Bao đóng & Hasse trên DAG | $O((\|V\|+\|E\|) \cdot \|V\|/w)$ | Nhanh hơn **488.4×** so với NetworkX ở 5.000 đỉnh |
+| Longest-Path DP (`schedule_unbounded`) | $P_\infty \mid \text{prec}, p_j=1 \mid C_{\max}$ | $O(\|V\| + \|E\|)$ | Tối ưu tuyệt đối khi $k = \infty, L = \infty$ |
+| Hu (1961) (`schedule_hu`) | $P \mid \text{in/out-tree}, p_j=1 \mid C_{\max}$ | $O(\|V\| \log \|V\| + \|E\|)$ | Tối ưu tuyệt đối trên rừng cây |
+| Coffman–Graham (1972) | $P2 \mid \text{prec}, p_j=1 \mid C_{\max}$ | $O(n^2)$ trên Hasse $R^-$ | Tối ưu tuyệt đối khi $k=2$ |
+| List Heuristic (`schedule_list_heuristic`) | $P \mid \text{prec}, p_j=1 \mid C_{\max}$ | $O(n^2 + m)$ | Đảm bảo cận Graham $(2 - 1/k)$ khi $L=\infty$ |
+| Branch & Bound (`schedule_branch_and_bound`) | $P \mid \text{prec}, p_j=1 \mid C_{\max}$ (NP-hard theo Ullman 1975 khi $k$ tổng quát) | Hàm mũ trường hợp xấu nhất; thực tế **0.70 ms** median ($n \le 30$) | Dùng cận Fernandez–Hu, luật trội forced-node, phá đối xứng theo tập hậu duệ, IDA* với bảng chuyển vị `failed_budget` |
+| Chvátal Greedy / Exact B&B (`electives.py`) | Weighted Set Cover (NP-hard theo Karp 1972) | Greedy $O(\|C\|\|K\|)$; Exact B&B dùng cận mật độ phân số $\sum_{s \in U} \min_{c \ni s} \frac{\text{tc}(c)}{\|K(c) \cap U\|}$ | Greedy đảm bảo xấp xỉ $H(d) = \sum_{i=1}^d \frac{1}{i}$ |
+
+---
+
+## M4. Chuẩn Siêu dữ liệu Tối ưu (Optimization Metadata)
+
+Mọi bộ giải tối ưu (`ScheduleResult`, `SkillCoverResult`) đều trả về đầy đủ:
+- `status`: `"optimal" | "feasible" | "infeasible" | "timeout"`
+- `lb`, `ub` (bài toán **tối thiểu hóa** nên $LB \le \text{OPT} \le UB$, đảo vai trò so với bài toán tối đa hóa)
+- `gap`: $\dfrac{UB - LB}{\max(10^{-9}, |UB|)}$ (bằng `0.0` khi chứng minh được tối ưu)
+- `runtime_ms`, `stop_reason`, `nodes_explored`
+
+---
+
+## M5. Ranh giới Phạm vi Thực hiện
+
+- **Đã cài đặt và kiểm chứng đầy đủ (v1.0):** `F1–F6`, `T1–T7`, `N1–N3`, `M1–M7`, `R1–R9` (gồm cả `curripath_core` thuần Python không gọi solver ngoài, FastAPI + SQLite + RBAC + PDF tiếng Việt, React + Cytoscape.js UI kế thừa hệ màu CodeLens, chứng minh Lean 4 không `sorry`, Docker Compose & GitHub Actions CI).
+- **Ngoài phạm vi v1.0 (hướng mở rộng tương lai):** Quy hoạch động ngẫu nhiên MDP mô hình hóa xác suất trượt môn, biên Pareto đa mục tiêu (số kỳ vs độ đồng đều tải tín chỉ).
+
+---
+
+## M6. Kiểm chứng Hình thức bằng Lean 4
+
+Tệp [`lean/CurriPath/TopoAcyclic.lean`](../lean/CurriPath/TopoAcyclic.lean) chứng minh hoàn toàn bằng nhân thuần **Lean 4.14.0** (không tải Mathlib, **0 `sorry`**):
+
+```lean
+theorem hasTopoOrder_iff_acyclic {n : Nat} (G : Fin n → Fin n → Bool) :
+    HasTopoOrder G ↔ Acyclic G
+```
+
+- **Chiều thuận (`hasTopoOrder_implies_acyclic`):** Quy nạp trên đường đi `Reach G u v` suy ra `pos u < pos v`, nên chu trình `Reach G u u` dẫn đến mâu thuẫn `pos u < pos u`.
+- **Chiều đảo (`acyclic_implies_hasTopoOrder`):** Gán hạng `pos u = |{ w : Fin n | Reach G w u }|` (số lượng tiền bối chặt của `u`). Với mọi cạnh `G u v = true`, tập tiền bối của `u` là **tập con thực sự** của tập tiền bối của `v` (vì `u` là tiền bối của `v` nhưng không phải tiền bối của chính `u` do `Acyclic G`), suy ra `pos u < pos v`.
+- **Kết quả kiểm tra máy (`lake build` & `#print axioms`):**
+  ```
+  Build completed successfully.
+  'CurriPath.hasTopoOrder_iff_acyclic' depends on axioms: [propext, Classical.choice, Quot.sound]
+  ```
+
+---
+
+## M7. Tổng hợp Kết quả Thực nghiệm & Chất lượng Kiểm thử (N1–N3, R3, R8)
+
+- **Độ phủ nhánh (Branch Coverage — R3):** `pytest core/tests --cov=curripath_core --cov-branch` đạt **89%** (mọi module đều $\ge 85\%$; yêu cầu $\ge 85\%$).
+- **Mutation Testing (`mutmut` trên `graph.py` — R3):** **367 / 414** mutants bị phát hiện (**88.6% kill rate**; 364 killed + 3 timeout).
+- **N1 (4 CTĐT đại học Việt Nam từ 3 trường: VJU BCSE, VJU EMJM, UET CS, HUST IT1):** B&B giải **4/4 tối ưu tuyệt đối** (`LB = UB = 8 kỳ`), rút gọn 10–15% cạnh dư trên Hasse; trượt 1 môn nền tảng kỳ 1 (`CSE1002`, `VJU2002`, `INT1008`, `IT1110`) làm trễ **+2 học kỳ** và ảnh hưởng dây chuyền **26–28 học phần**.
+- **N2 (1.000 DAG ngẫu nhiên $|C'| \in [8, 30]$, `seed=20261212`):**
+  - B&B khớp OR-Tools CP-SAT: **1.000 / 1.000 (100.0%)**, median **0.695 ms** (IQR 0.565 ms) vs CP-SAT median **2.052 ms** (nhanh hơn CP-SAT ~3×).
+  - Coffman–Graham ($k=2$): **323 / 323 (100.0%)** tối ưu.
+  - Hu (1961) trên 200 rừng in/out-tree: **200 / 200 (100.0%)** tối ưu (median **0.099 ms**).
+  - Weighted Set Cover (200 bộ): Exact B&B tối ưu **200 / 200** (median **0.113 ms**), tỉ lệ Greedy/Exact tối đa **1.50×** (0 vi phạm cận $H(d)$).
+- **N3 & R8 (DAG 5.000 đỉnh / 25.000 cạnh, `seed=20261212`):**
+  - `dag_reduction_bitset`: median **0.0257 s** (IQR 0.0018 s) — đạt chuẩn `< 60 s`.
+  - Baseline Python `set` (trước tối ưu R8): **0.6395 s** (**24.9×** chậm hơn).
+  - NetworkX (`transitive_closure_dag` + `transitive_reduction`): median **12.5296 s** (IQR 0.4669 s) — CurriPath nhanh hơn **488.4×** (vượt xa ngưỡng $\ge 10\times$), khớp **19.312 / 19.312** cạnh Hasse.

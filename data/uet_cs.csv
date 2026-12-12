@@ -19,7 +19,7 @@ HIS1001,Lịch sử Đảng Cộng sản Việt Nam,2,PEC1008,,odd,,,humanities,
 INT2206,Nguyên lý Hệ điều hành,3,INT2212;INT2210,,even,,,os;linux;concurrency,4
 INT2211,Cơ sở dữ liệu,4,INT2210;INT1050,,even,,,sql;databases;data_modeling,4
 INT2213,Mạng máy tính,4,INT2212,,even,,,networking;tcp_ip,4
-INT2208,Công nghệ phần mềm,3,INT2204;INT2211,,even,,,software_engineering;agile;testing,4
+INT2208,Công nghệ phần mềm,3,INT2204,INT2211,even,,,software_engineering;agile;testing,4
 INT2214,Nguyên lý ngôn ngữ lập trình,3,INT2210;INT1050,,even,,,compilers;functional_programming,4
 POL1001,Tư tưởng Hồ Chí Minh,2,HIS1001,,even,,,humanities,4
 INT3401,Trí tuệ nhân tạo,3,INT2210;MAT1101,,odd,,,ai;python;search,5

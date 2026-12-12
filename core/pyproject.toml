@@ -18,6 +18,7 @@ dev = [
     "hypothesis>=6.100",
     "mypy>=1.11",
     "networkx>=3.3",
+    "ortools>=9.10",
 ]
 bench = [
     "ortools>=9.10",
@@ -43,3 +44,9 @@ fail_under = 85
 python_version = "3.11"
 strict = true
 ignore_missing_imports = true
+
+
+[tool.mutmut]
+source_paths = ["src/curripath_core/graph.py"]
+also_copy = ["src/curripath_core/models.py", "src/curripath_core/__init__.py", "src/curripath_core/io.py", "src/curripath_core/scheduling.py", "src/curripath_core/electives.py", "src/curripath_core/impact.py"]
+pytest_add_cli_args_test_selection = ["tests/test_graph.py"]

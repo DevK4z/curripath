@@ -10,11 +10,11 @@ VJU1002,Tiếng Nhật cơ bản 2,4,VJU1001,,even,,,japanese,2
 VJU2007,Giải tích 2 và Phương trình vi phân,3,VJU2002,,even,,,math;differential_eq,2
 VJU2005,Vật lý đại cương (Cơ - Điện),4,VJU2002,,even,,,physics;mechanics;electronics,2
 MJM1003,Lập trình kỹ thuật C/Python,3,,,even,,,c_cpp;python;programming,2
-MJM2001,Cơ học lý thuyết,3,VJU2002;VJU2005,,even,,,mechanics;dynamics,2
+MJM2001,Cơ học lý thuyết,3,VJU2002,VJU2005,even,,,mechanics;dynamics,2
 VJU2004,Xác suất thống kê kỹ thuật,3,VJU2002;VJU2003,,odd,,,probability;statistics,3
 MJM2002,Sức bền vật liệu,3,MJM2001,,odd,,,materials;mechanical_design,3
 MJM2003,Kỹ thuật Điện - Điện tử cơ sở,4,VJU2005,,odd,,,circuits;electronics,3
-MJM2004,Kỹ thuật số và Vi điều khiển,3,MJM1003;MJM2003,,odd,,,microcontrollers;embedded;c_cpp,3
+MJM2004,Kỹ thuật số và Vi điều khiển,3,MJM1003,MJM2003,odd,,,microcontrollers;embedded;c_cpp,3
 MJM2005,Nguyên lý máy và Chi tiết máy,3,MJM1002;MJM2001,,odd,,,mechanical_design;cad,3
 HIS1001,Lịch sử Đảng Cộng sản Việt Nam,2,PEC1008,,odd,,,humanities,3
 MJM3001,Lý thuyết điều khiển tự động,4,VJU2007;MJM2003,,even,,,control_theory;matlab,4
