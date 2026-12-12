@@ -1,123 +1,59 @@
-import {
-  AlertTriangle,
-  CalendarClock,
-  Compass,
-  GitBranch,
-  LogIn,
-  LogOut,
-  Network,
-  ShieldCheck,
-  User,
-} from 'lucide-react';
-import type { UserInfo } from '../api/client';
+import { Code, RefreshCw, BookOpen, Bot, ClipboardList, Route, GitBranch } from 'lucide-react';
 import { ThemeToggle } from './ThemeToggle';
-
-export type ActiveTab = 'curriculum' | 'planner' | 'career' | 'impact';
+import { Sample } from '../data/samples';
+import { useState } from 'react';
 
 interface HeaderProps {
-  activeTab: ActiveTab;
-  onSelectTab: (tab: ActiveTab) => void;
   theme: 'dark' | 'light';
   toggleTheme: () => void;
-  backendOnline: boolean;
-  user: UserInfo | null;
-  onOpenAuth: () => void;
-  onLogout: () => void;
+  onSelectSample: (sample: Sample) => void;
+  onOpenExerciseBank: () => void;
+  isBackendAvailable: boolean;
+  onCheckConnection: () => Promise<boolean>;
+  currentCode: string;
+  onOpenTutor?: () => void;
+  onOpenExam?: () => void;
+  onOpenCurriPath?: () => void;
 }
 
-const TABS: Array<{ id: ActiveTab; label: string; icon: typeof Network }> = [
-  { id: 'curriculum', label: 'CTĐT & Hasse', icon: Network },
-  { id: 'planner', label: 'Lập lộ trình', icon: CalendarClock },
-  { id: 'career', label: 'Gợi ý nghề nghiệp', icon: Compass },
-  { id: 'impact', label: 'Phân tích trượt môn', icon: AlertTriangle },
-];
+export function Header({ theme, toggleTheme, onOpenExerciseBank, isBackendAvailable, onCheckConnection, onOpenTutor, onOpenExam, onOpenCurriPath }: HeaderProps) {
+  const [checking, setChecking] = useState(false);
 
-export function Header({
-  activeTab,
-  onSelectTab,
-  theme,
-  toggleTheme,
-  backendOnline,
-  user,
-  onOpenAuth,
-  onLogout,
-}: HeaderProps) {
+  const handleCheck = async () => {
+    setChecking(true);
+    await onCheckConnection();
+    setChecking(false);
+  };
+
   return (
     <header className="app-header">
       <div className="brand">
-        <div className="brand-mark" aria-hidden="true">
-          <GitBranch size={18} strokeWidth={2.4} />
-        </div>
+        <div className="brand-mark"><Code size={20} /></div>
         <div className="min-w-0">
-          <h1>CurriPath</h1>
-          <p>Lập lộ trình học tập tối ưu theo quan hệ tiên quyết</p>
+          <h1>CodeLens</h1>
+          <p>Không gian học thuật toán &amp; lộ trình CTĐT</p>
         </div>
       </div>
 
-      <nav className="header-nav" aria-label="Điều hướng chính">
-        {TABS.map(({ id, label, icon: Icon }) => {
-          const isActive = activeTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => onSelectTab(id)}
-              className={`nav-link ${isActive ? 'nav-cta' : ''}`}
-              aria-current={isActive ? 'page' : undefined}
-            >
-              <Icon size={15} />
-              <span>{label}</span>
-            </button>
-          );
-        })}
+      {/* Same look for every destination; only the exam, which changes the whole screen, stands out. */}
+      <nav className="header-nav" aria-label="Các khu vực">
+        <a href="./lo-trinh/" className="nav-link"><Route size={16} aria-hidden="true" />Lộ trình học</a>
+        <button onClick={onOpenExerciseBank} className="nav-link"><BookOpen size={16} aria-hidden="true" />Ngân hàng bài tập</button>
+        {onOpenTutor && <button onClick={onOpenTutor} className="nav-link"><Bot size={16} aria-hidden="true" />Trợ lý DSA</button>}
+        {onOpenCurriPath && <button onClick={onOpenCurriPath} className="nav-link"><GitBranch size={16} aria-hidden="true" />Lộ trình CTĐT</button>}
+        {onOpenExam && <button onClick={onOpenExam} className="nav-link nav-cta"><ClipboardList size={16} aria-hidden="true" />Làm bài thi</button>}
       </nav>
 
       <div className="header-tools">
-        <div
-          className={`backend-status ${backendOnline ? 'is-online' : ''}`}
-          title={backendOnline ? 'Máy chủ CurriPath API đang trực tuyến' : 'Mất kết nối tới máy chủ API'}
-        >
-          <span className="backend-dot" />
-          {!backendOnline && <span className="header-status">Ngoại tuyến</span>}
-        </div>
-
-        {user ? (
-          <div className="flex items-center gap-1.5">
-            <span
-              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--bg-secondary)] text-xs font-medium"
-              title={`Vai trò: ${user.role === 'staff' ? 'Cán bộ đào tạo' : 'Sinh viên'}`}
-            >
-              {user.role === 'staff' ? (
-                <ShieldCheck size={14} className="text-[var(--accent)]" />
-              ) : (
-                <User size={14} className="text-emerald-400" />
-              )}
-              <span>{user.username}</span>
-              <span className="opacity-65 text-[10px] uppercase">
-                {user.role === 'staff' ? 'CBĐT' : 'SV'}
-              </span>
-            </span>
-            <button
-              type="button"
-              onClick={onLogout}
-              className="icon-button border border-[var(--border)]"
-              title="Đăng xuất"
-              aria-label="Đăng xuất"
-            >
-              <LogOut size={15} />
+        <div role="status" title={isBackendAvailable ? 'Đã kết nối máy chủ chạy code' : 'Chưa kết nối máy chủ chạy code'} className={`backend-status ${isBackendAvailable ? 'is-online' : 'is-offline'}`}>
+          <span className="backend-dot" aria-hidden="true" />
+          <span className={isBackendAvailable ? 'sr-only' : 'header-status'}>{isBackendAvailable ? 'Trực tuyến' : 'Chưa kết nối'}</span>
+          {!isBackendAvailable && (
+            <button onClick={handleCheck} disabled={checking} className="text-[var(--accent)] disabled:opacity-50" title="Thử kết nối lại" aria-label="Thử kết nối lại">
+              <RefreshCw size={14} className={checking ? 'animate-spin' : ''} />
             </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={onOpenAuth}
-            className="nav-link border border-[var(--border)]"
-          >
-            <LogIn size={14} />
-            <span>Đăng nhập</span>
-          </button>
-        )}
-
+          )}
+        </div>
         <ThemeToggle theme={theme} toggleTheme={toggleTheme} />
       </div>
     </header>

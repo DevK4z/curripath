@@ -1,11 +1,10 @@
-# CurriPath — Lập lộ trình học tập tối ưu theo quan hệ tiên quyết
+# CodeLens & CurriPath — Học thuật toán & Lập lộ trình học tập theo quan hệ tiên quyết
 
-> **Đề tài 05 (`★★★☆`) — Học phần Toán rời rạc, Trường Đại học Việt Nhật (VJU), ĐHQGHN**
-> Kiến trúc 3 tầng độc lập (`core/` thuần Python · `api/` FastAPI + SQLite + PDF · `frontend/` React 19 + Cytoscape.js kế thừa hệ giao diện Dark/Light từ CodeLens) kèm chứng minh hình thức **Lean 4** và bộ thực nghiệm **N1–N3**.
+> **Hợp nhất đầy đủ toàn bộ tính năng của CodeLens** (Trực quan hóa C++/GDB, Chạy C++ native, Lộ trình học `./lo-trinh/`, Ngân hàng 159 bài tập, Trợ lý DSA, Chế độ làm bài thi + SEB) **cùng module tính năng mới CurriPath — Đề tài 05 (`★★★☆`, Toán rời rạc, Trường ĐH Việt Nhật – ĐHQGHN)** ngay trên thanh điều hướng (**Lộ trình CTĐT** / `#ctdt`).
 
-- **Web App (GitHub Pages):** https://devk4z.github.io/curripath/
-- **Triển khai Backend (1-click Render Blueprint):** [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/DevK4z/curripath)
-  > Sau khi Render tạo xong dịch vụ (`https://<service>.onrender.com`), gắn biến repository `VITE_API_BASE_URL` bằng lệnh `gh variable set VITE_API_BASE_URL --body "https://<service>.onrender.com" -R DevK4z/curripath` và chạy lại workflow **Deploy to GitHub Pages** (hoặc dán thẳng URL API vào thanh kết nối trên giao diện web).
+- **Web App (GitHub Pages):** https://devk4z.github.io/curripath/ (mở thẳng CurriPath: https://devk4z.github.io/curripath/#ctdt)
+- **Triển khai CurriPath API (1-click Render Blueprint):** [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/DevK4z/curripath)
+  > Sau khi Render tạo xong dịch vụ CurriPath API (`https://<service>.onrender.com`), gắn biến repository `VITE_CURRIPATH_API_URL` bằng lệnh `gh variable set VITE_CURRIPATH_API_URL --body "https://<service>.onrender.com" -R DevK4z/curripath` và chạy lại workflow **Deploy to GitHub Pages** (hoặc dán thẳng URL API vào thanh kết nối ngay trên giao diện CurriPath). CodeLens C++ runner trên Pages đã được nối sẵn tới `VITE_API_BASE_URL`.
 
 ---
 

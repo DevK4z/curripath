@@ -7,8 +7,13 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': {
+      '/curripath-api': {
         target: 'http://localhost:8000',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/curripath-api/, '/api'),
+      },
+      '/api': {
+        target: 'http://localhost:3001',
         changeOrigin: true,
       },
     },

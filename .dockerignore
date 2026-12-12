@@ -5,6 +5,8 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .coverage
+backend/node_modules/
+backend/dist/
 frontend/node_modules/
 frontend/dist/
 lean/.lake/

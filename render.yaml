@@ -1,6 +1,8 @@
-# Render Blueprint for CurriPath FastAPI Backend (Render dashboard: New > Blueprint > DevK4z/curripath)
+# Render Blueprint for CurriPath FastAPI Backend (Topic 05)
 # One-click deploy: https://render.com/deploy?repo=https://github.com/DevK4z/curripath
-# After deploy, set GitHub repo variable VITE_API_BASE_URL to https://<your-service>.onrender.com
+# Set GitHub repository variables on DevK4z/curripath:
+#   - VITE_API_BASE_URL      = https://codelens-api-tpkh.onrender.com/api (CodeLens C++ runner)
+#   - VITE_CURRIPATH_API_URL = https://<your-curripath-service>.onrender.com (CurriPath FastAPI)
 services:
   - type: web
     name: curripath-api

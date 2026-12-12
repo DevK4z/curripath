@@ -1,30 +1,35 @@
 {
-  "name": "curripath-frontend",
+  "name": "codelens-curripath-frontend",
   "private": true,
   "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "test": "node --experimental-strip-types --test src/api/client.test.ts",
+    "test": "node --experimental-strip-types --test storage.test.ts explanations.test.ts samples.test.ts traceSummary.test.ts simpleExplanation.test.ts api.test.ts lineFocus.test.ts insight.test.ts tutor.test.ts heap.test.ts compact.test.ts exams.test.ts proctoring.test.ts theory.test.ts seb.test.ts exerciseProblems.test.ts visualizer.test.ts src/curripath/client.test.ts && node --experimental-test-module-mocks --import tsx --test sampleWorkspace.test.tsx examProctoring.test.tsx examReview.test.tsx examTheory.test.tsx examSeb.test.tsx",
     "build": "tsc -b && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@monaco-editor/react": "^4.7.0",
     "cytoscape": "^3.30.4",
     "lucide-react": "^1.47.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.63.0",
     "@tailwindcss/postcss": "^4.3.3",
+    "@testing-library/react": "^16.3.3",
     "@types/cytoscape": "^3.21.9",
     "@types/node": "^22.10.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.1",
     "autoprefixer": "^10.6.1",
+    "jsdom": "^30.1.3",
     "postcss": "^8.5.28",
     "tailwindcss": "^4.3.3",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.3.0"
   }

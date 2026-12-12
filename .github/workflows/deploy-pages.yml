@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build Frontend for Pages
+    name: Build Unified CodeLens + CurriPath Frontend
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -40,6 +40,7 @@ jobs:
       - name: Build production app
         env:
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_CURRIPATH_API_URL: ${{ vars.VITE_CURRIPATH_API_URL }}
         run: npm run build
         working-directory: frontend
 

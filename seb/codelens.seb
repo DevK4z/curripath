@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Mở bài thi: bấm đúp tệp này khi đã cài Safe Exam Browser. -->
+	<key>sebConfigPurpose</key>
+	<integer>0</integer>
+	<key>startURL</key>
+	<string>https://devk4z.github.io/codelens/#thi</string>
+	<!-- Phải khớp đúng với SEB_QUIT_URL trong frontend/src/engine/seb.ts. -->
+	<key>quitURL</key>
+	<string>https://devk4z.github.io/codelens/seb-quit.html</string>
+	<key>quitURLConfirm</key>
+	<true/>
+	<key>allowQuit</key>
+	<true/>
+	<!-- Để trống là không cần mật khẩu khi thoát. Muốn đặt mật khẩu: mở tệp bằng SEB Config Tool. -->
+	<key>hashedQuitPassword</key>
+	<string></string>
+	<key>browserViewMode</key>
+	<integer>1</integer>
+	<key>enableJavaScript</key>
+	<true/>
+	<key>allowDeveloperConsole</key>
+	<false/>
+	<key>allowSpellCheck</key>
+	<false/>
+	<key>allowDictionaryLookup</key>
+	<false/>
+	<key>allowPreferencesWindow</key>
+	<false/>
+	<key>enablePrivateClipboard</key>
+	<true/>
+	<key>showTaskBar</key>
+	<true/>
+	<key>showReloadButton</key>
+	<true/>
+	<key>browserWindowAllowReload</key>
+	<true/>
+	<key>showReloadWarning</key>
+	<true/>
+	<key>newBrowserWindowByLinkPolicy</key>
+	<integer>0</integer>
+	<key>newBrowserWindowByScriptPolicy</key>
+	<integer>0</integer>
+	<key>examSessionClearCookiesOnStart</key>
+	<false/>
+	<key>sendBrowserExamKey</key>
+	<false/>
+	<!-- Chỉ cho mở CodeLens, máy chủ chấm bài và CDN tải trình soạn thảo Monaco. -->
+	<key>URLFilterEnable</key>
+	<true/>
+	<key>URLFilterEnableContentFilter</key>
+	<true/>
+	<key>URLFilterRules</key>
+	<array>
+		<dict>
+			<key>active</key><true/>
+			<key>regex</key><false/>
+			<key>action</key><integer>1</integer>
+			<key>expression</key><string>devk4z.github.io/codelens*</string>
+		</dict>
+		<dict>
+			<key>active</key><true/>
+			<key>regex</key><false/>
+			<key>action</key><integer>1</integer>
+			<key>expression</key><string>codelens-api-tpkh.onrender.com*</string>
+		</dict>
+		<dict>
+			<key>active</key><true/>
+			<key>regex</key><false/>
+			<key>action</key><integer>1</integer>
+			<key>expression</key><string>cdn.jsdelivr.net/npm/monaco-editor*</string>
+		</dict>
+	</array>
+</dict>
+</plist>

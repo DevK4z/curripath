@@ -1,0 +1,503 @@
+export type Parity = 'any' | 'odd' | 'even';
+export type TermParity = 'odd' | 'even';
+export type SolveStatus = 'optimal' | 'feasible' | 'infeasible' | 'timeout';
+export type ScheduleAlgorithm =
+  | 'branch_and_bound'
+  | 'list_heuristic'
+  | 'unbounded_dp'
+  | 'coffman_graham'
+  | 'hu';
+
+export interface UserInfo {
+  id: number;
+  username: string;
+  role: 'student' | 'staff';
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: string;
+  user: UserInfo;
+}
+
+export interface CourseItem {
+  code: string;
+  name: string;
+  credits: number;
+  prereqs: string[];
+  coreqs: string[];
+  parity: Parity;
+  elective_group: string | null;
+  skills: string[];
+  recommended_term: number | null;
+}
+
+export interface ElectiveGroupItem {
+  group_id: string;
+  required_count: number;
+  name: string;
+}
+
+export interface CurriculumSummary {
+  id: string;
+  name: string;
+  institution: string;
+  course_count: number;
+  total_credits: number;
+  elective_group_count: number;
+  is_builtin: boolean;
+}
+
+export interface CurriculumDetail {
+  id: string;
+  name: string;
+  institution: string;
+  courses: CourseItem[];
+  elective_groups: ElectiveGroupItem[];
+  all_skills: string[];
+  csv_content?: string | null;
+}
+
+export interface HasseResponse {
+  hasse_edges: Array<[string, string]>;
+  layers: Record<string, number>;
+  status: Record<string, 'completed' | 'eligible' | 'locked'>;
+  topo_order: string[];
+}
+
+export interface ValidateCurriculumResponse {
+  valid: boolean;
+  message: string;
+  cycle: string[] | null;
+  curriculum: CurriculumDetail | null;
+  hasse: HasseResponse | null;
+}
+
+export interface OfficialComparison {
+  official_semesters: number | null;
+  optimized_semesters: number;
+  saved_semesters: number | null;
+  per_term_credits: number[];
+  total_scheduled_credits: number;
+}
+
+export interface ScheduleRequestPayload {
+  algorithm?: ScheduleAlgorithm;
+  max_courses?: number | null;
+  max_credits?: number | null;
+  start_term_parity?: TermParity;
+  use_parity?: boolean;
+  use_coreqs?: boolean;
+  forced_courses?: string[];
+  passed?: string[];
+  time_limit_s?: number;
+  custom_csv?: string | null;
+  custom_name?: string;
+  custom_institution?: string;
+}
+
+export interface ScheduleResponse {
+  status: SolveStatus;
+  semesters: string[][];
+  total_semesters: number;
+  lb: number;
+  ub: number | null;
+  gap: number | null;
+  runtime_ms: number;
+  algorithm: string;
+  stop_reason: string;
+  nodes_explored: number;
+  warning: string | null;
+  official_comparison: OfficialComparison;
+}
+
+export interface SkillCoverOut {
+  status: SolveStatus;
+  selected_courses: string[];
+  total_credits: number;
+  covered_skills: string[];
+  uncoverable_skills: string[];
+  lb: number;
+  ub: number | null;
+  gap: number | null;
+  runtime_ms: number;
+  algorithm: string;
+}
+
+export interface BipartiteEdge {
+  course: string;
+  skill: string;
+  selected: boolean;
+}
+
+export interface ElectivesResponse {
+  greedy: SkillCoverOut;
+  exact: SkillCoverOut;
+  missing_prerequisites: string[];
+  bipartite_edges: BipartiteEdge[];
+  all_skills: string[];
+}
+
+export interface AffectedCourse {
+  code: string;
+  old_term: number;
+  new_term: number;
+}
+
+export interface ImpactResponse {
+  failed_courses: string[];
+  fail_term: number;
+  baseline_semesters: number;
+  new_semesters: number;
+  delay_semesters: number;
+  affected_courses: AffectedCourse[];
+  new_schedule: ScheduleResponse;
+  warning: string | null;
+}
+
+export interface SavedPlan {
+  id: number;
+  title: string;
+  curriculum_id: string;
+  passed_courses: string[];
+  semesters: string[][];
+  notes: string;
+  created_at: string;
+}
+
+export interface ValidationIssueItem {
+  row: number | null;
+  field: string;
+  message: string;
+}
+
+export class ApiError extends Error {
+  status: number;
+  issues: ValidationIssueItem[];
+  cycle: string[] | null;
+
+  constructor(
+    status: number,
+    message: string,
+    issues: ValidationIssueItem[] = [],
+    cycle: string[] | null = null,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.issues = issues;
+    this.cycle = cycle;
+  }
+}
+
+export function formatApiError(err: unknown): string {
+  if (err instanceof ApiError) {
+    if (err.issues.length > 0) {
+      const details = err.issues
+        .slice(0, 5)
+        .map((i) => (i.row != null ? `dòng ${i.row} (${i.field}): ${i.message}` : `(${i.field}): ${i.message}`))
+        .join('; ');
+      return `${err.message} — ${details}`;
+    }
+    return err.message;
+  }
+  if (err instanceof Error) return err.message;
+  return 'Đã xảy ra lỗi không xác định khi kết nối máy chủ.';
+}
+
+const API_URL_STORAGE_KEY = 'curripath_api_url';
+
+export function normalizeBaseUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  // Preserve explicit proxy path prefixes like /curripath-api
+  if (trimmed.startsWith('/')) {
+    return trimmed.replace(/\/v1$/i, '');
+  }
+  return trimmed.replace(/\/api(?:\/v1)?$/i, '');
+}
+
+function resolveInitialBaseUrl(): string {
+  if (typeof window !== 'undefined') {
+    const param = new URLSearchParams(window.location.search).get('curripath_api') ??
+      new URLSearchParams(window.location.search).get('api');
+    if (param && param.trim()) {
+      const cleaned = normalizeBaseUrl(param);
+      try {
+        window.localStorage.setItem(API_URL_STORAGE_KEY, cleaned);
+      } catch {
+        // Ignore storage restrictions
+      }
+      return cleaned;
+    }
+    try {
+      const stored = window.localStorage.getItem(API_URL_STORAGE_KEY);
+      if (stored && stored.trim()) return normalizeBaseUrl(stored);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+  const env =
+    typeof import.meta !== 'undefined'
+      ? (import.meta as unknown as { env?: Record<string, string> }).env
+      : undefined;
+  const envUrl = env?.VITE_CURRIPATH_API_URL || '';
+  if (envUrl.trim()) return normalizeBaseUrl(envUrl);
+  // Default to the /curripath-api reverse proxy when served locally (Vite dev or Kiri/Docker Nginx)
+  if (
+    typeof window !== 'undefined' &&
+    (['localhost', '127.0.0.1'].includes(window.location.hostname) ||
+      window.location.hostname.endsWith('.kiri.local'))
+  ) {
+    return '/curripath-api';
+  }
+  return '';
+}
+
+export class CurriPathApi {
+  private baseUrl: string;
+  private fetchImpl: typeof fetch;
+  private token: string | null = null;
+
+  constructor(
+    baseUrl: string = resolveInitialBaseUrl(),
+    fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
+  ) {
+    this.baseUrl = normalizeBaseUrl(baseUrl);
+    this.fetchImpl = fetchImpl;
+  }
+
+  setBaseUrl(url: string): void {
+    this.baseUrl = normalizeBaseUrl(url);
+    if (typeof window !== 'undefined') {
+      try {
+        if (this.baseUrl) {
+          window.localStorage.setItem(API_URL_STORAGE_KEY, this.baseUrl);
+        } else {
+          window.localStorage.removeItem(API_URL_STORAGE_KEY);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }
+
+  getBaseUrl(): string {
+    return this.baseUrl;
+  }
+
+  setToken(token: string | null): void {
+    this.token = token;
+  }
+
+  getToken(): string | null {
+    return this.token;
+  }
+
+  private buildHeaders(extra?: Record<string, string>): Headers {
+    const headers = new Headers(extra);
+    if (this.token) {
+      headers.set('Authorization', `Bearer ${this.token}`);
+    }
+    return headers;
+  }
+
+  private buildUrl(path: string): string {
+    if (!this.baseUrl) return path;
+    if (this.baseUrl.startsWith('/')) {
+      return `${this.baseUrl}${path.replace(/^\/api/, '')}`;
+    }
+    return `${this.baseUrl}${path}`;
+  }
+
+  private async requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const headers = this.buildHeaders(init.headers as Record<string, string> | undefined);
+    const res = await this.fetchImpl(this.buildUrl(path), { ...init, headers });
+    if (!res.ok) {
+      let message = `Lỗi máy chủ (HTTP ${res.status})`;
+      let issues: ValidationIssueItem[] = [];
+      let cycle: string[] | null = null;
+      try {
+        const data = (await res.json()) as { detail?: unknown };
+        if (typeof data.detail === 'string') {
+          message = data.detail;
+        } else if (data.detail && typeof data.detail === 'object') {
+          const obj = data.detail as {
+            message?: string;
+            issues?: ValidationIssueItem[];
+            cycle?: string[];
+          };
+          if (obj.message) message = obj.message;
+          if (Array.isArray(obj.issues)) issues = obj.issues;
+          if (Array.isArray(obj.cycle)) cycle = obj.cycle;
+        }
+      } catch {
+        // Ignore non-JSON body
+      }
+      throw new ApiError(res.status, message, issues, cycle);
+    }
+    return (await res.json()) as T;
+  }
+
+  async health(): Promise<{ status: string }> {
+    return this.requestJson('/api/v1/health');
+  }
+
+  async login(username: string, password: string): Promise<TokenResponse> {
+    return this.requestJson('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+  }
+
+  async register(username: string, password: string): Promise<TokenResponse> {
+    return this.requestJson('/api/v1/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+  }
+
+  async me(): Promise<UserInfo> {
+    return this.requestJson('/api/v1/auth/me');
+  }
+
+  async listCurricula(): Promise<CurriculumSummary[]> {
+    return this.requestJson('/api/v1/curricula');
+  }
+
+  async getCurriculum(id: string): Promise<CurriculumDetail> {
+    return this.requestJson(`/api/v1/curricula/${encodeURIComponent(id)}`);
+  }
+
+  async validateUpload(file: File, name: string, institution: string): Promise<ValidateCurriculumResponse> {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('name', name);
+    form.append('institution', institution);
+    return this.requestJson('/api/v1/curricula/validate', { method: 'POST', body: form });
+  }
+
+  async createCurriculum(file: File, name: string, institution: string): Promise<CurriculumSummary> {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('name', name);
+    form.append('institution', institution);
+    return this.requestJson('/api/v1/curricula', { method: 'POST', body: form });
+  }
+
+  async deleteCurriculum(id: string): Promise<{ deleted: string }> {
+    return this.requestJson(`/api/v1/curricula/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  async hasse(
+    curriculumId: string,
+    payload: { passed: string[]; custom_csv?: string | null; custom_name?: string; custom_institution?: string },
+  ): Promise<HasseResponse> {
+    return this.requestJson(`/api/v1/curricula/${encodeURIComponent(curriculumId)}/hasse`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async schedule(curriculumId: string, payload: ScheduleRequestPayload): Promise<ScheduleResponse> {
+    return this.requestJson(`/api/v1/curricula/${encodeURIComponent(curriculumId)}/schedule`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async electives(
+    curriculumId: string,
+    payload: {
+      target_skills: string[];
+      passed: string[];
+      electives_only: boolean;
+      custom_csv?: string | null;
+      custom_name?: string;
+      custom_institution?: string;
+    },
+  ): Promise<ElectivesResponse> {
+    return this.requestJson(`/api/v1/curricula/${encodeURIComponent(curriculumId)}/electives`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async impact(
+    curriculumId: string,
+    payload: {
+      baseline_semesters: string[][];
+      failed_courses: string[];
+      max_courses: number | null;
+      max_credits: number | null;
+      start_term_parity: TermParity;
+      use_parity: boolean;
+      use_coreqs: boolean;
+      forced_courses: string[];
+      passed: string[];
+      allow_elective_substitution: boolean;
+      algorithm: 'branch_and_bound' | 'list_heuristic';
+      custom_csv?: string | null;
+      custom_name?: string;
+      custom_institution?: string;
+    },
+  ): Promise<ImpactResponse> {
+    return this.requestJson(`/api/v1/curricula/${encodeURIComponent(curriculumId)}/impact`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async listPlans(): Promise<SavedPlan[]> {
+    return this.requestJson('/api/v1/plans');
+  }
+
+  async savePlan(payload: {
+    title: string;
+    curriculum_id: string;
+    passed_courses: string[];
+    semesters: string[][];
+    notes?: string;
+  }): Promise<SavedPlan> {
+    return this.requestJson('/api/v1/plans', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deletePlan(planId: number): Promise<{ deleted: number }> {
+    return this.requestJson(`/api/v1/plans/${planId}`, { method: 'DELETE' });
+  }
+
+  async exportPdf(payload: {
+    title: string;
+    curriculum_id: string;
+    semesters: string[][];
+    passed?: string[];
+    algorithm?: string;
+    student_name?: string;
+    custom_csv?: string | null;
+    custom_name?: string;
+    custom_institution?: string;
+  }): Promise<Blob> {
+    const headers = this.buildHeaders({ 'Content-Type': 'application/json' });
+    const res = await this.fetchImpl(this.buildUrl('/api/v1/export/pdf'), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      throw new ApiError(res.status, `Không thể xuất PDF (HTTP ${res.status})`);
+    }
+    return await res.blob();
+  }
+}
+
+export const apiClient = new CurriPathApi();
