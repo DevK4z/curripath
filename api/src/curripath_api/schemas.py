@@ -1,0 +1,234 @@
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class HealthResponse(BaseModel):
+    status: str = "ok"
+    service: str = "curripath-api"
+
+
+class AuthCredentials(BaseModel):
+    username: str = Field(min_length=3, max_length=64)
+    password: str = Field(min_length=6, max_length=128)
+
+
+class UserOut(BaseModel):
+    id: int
+    username: str
+    role: Literal["student", "staff"]
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserOut
+
+
+class CourseOut(BaseModel):
+    code: str
+    name: str
+    credits: int
+    prereqs: list[str]
+    coreqs: list[str]
+    parity: Literal["any", "odd", "even"]
+    elective_group: str | None = None
+    skills: list[str]
+    recommended_term: int | None = None
+
+
+class ElectiveGroupOut(BaseModel):
+    group_id: str
+    required_count: int
+    name: str = ""
+
+
+class CurriculumSummaryOut(BaseModel):
+    id: str
+    name: str
+    institution: str
+    course_count: int
+    total_credits: int
+    elective_group_count: int
+    is_builtin: bool
+
+
+class CurriculumDetailOut(BaseModel):
+    id: str
+    name: str
+    institution: str
+    courses: list[CourseOut]
+    elective_groups: list[ElectiveGroupOut]
+    all_skills: list[str]
+    csv_content: str | None = None
+
+
+class HasseRequest(BaseModel):
+    passed: list[str] = Field(default_factory=list)
+    custom_csv: str | None = None
+    custom_name: str = "CTĐT tải lên"
+    custom_institution: str = ""
+
+
+class HasseResponse(BaseModel):
+    hasse_edges: list[tuple[str, str]]
+    layers: dict[str, int]
+    status: dict[str, Literal["completed", "eligible", "locked"]]
+    topo_order: list[str]
+
+
+class ValidateCurriculumResponse(BaseModel):
+    valid: bool
+    message: str
+    cycle: list[str] | None = None
+    curriculum: CurriculumDetailOut | None = None
+    hasse: HasseResponse | None = None
+
+
+class OfficialComparisonOut(BaseModel):
+    official_semesters: int | None
+    optimized_semesters: int
+    saved_semesters: int | None
+    per_term_credits: list[int]
+    total_scheduled_credits: int
+
+
+class ScheduleRequest(BaseModel):
+    algorithm: Literal[
+        "unbounded_dp",
+        "hu",
+        "coffman_graham",
+        "list_heuristic",
+        "branch_and_bound",
+    ] = "branch_and_bound"
+    max_courses: int | None = Field(default=7, ge=1, le=30)
+    max_credits: int | None = Field(default=22, ge=1, le=60)
+    start_term_parity: Literal["odd", "even"] = "odd"
+    use_parity: bool = True
+    use_coreqs: bool = True
+    forced_courses: list[str] = Field(default_factory=list)
+    passed: list[str] = Field(default_factory=list)
+    time_limit_s: float = Field(default=5.0, ge=0.2, le=30.0)
+    custom_csv: str | None = None
+    custom_name: str = "CTĐT tải lên"
+    custom_institution: str = ""
+
+
+class ScheduleResponse(BaseModel):
+    status: Literal["optimal", "feasible", "infeasible", "timeout"]
+    semesters: list[list[str]]
+    total_semesters: int
+    lb: int
+    ub: int | None
+    gap: float | None
+    runtime_ms: float
+    algorithm: str
+    stop_reason: str
+    nodes_explored: int
+    warning: str | None = None
+    official_comparison: OfficialComparisonOut
+
+
+class ElectivesRequest(BaseModel):
+    target_skills: list[str] = Field(default_factory=list)
+    passed: list[str] = Field(default_factory=list)
+    electives_only: bool = True
+    time_limit_s: float = Field(default=5.0, ge=0.2, le=30.0)
+    custom_csv: str | None = None
+    custom_name: str = "CTĐT tải lên"
+    custom_institution: str = ""
+
+
+class SkillCoverOut(BaseModel):
+    status: Literal["optimal", "feasible", "infeasible", "timeout"]
+    selected_courses: list[str]
+    total_credits: int
+    covered_skills: list[str]
+    uncoverable_skills: list[str]
+    lb: float
+    ub: float | None
+    gap: float | None
+    runtime_ms: float
+    algorithm: str
+
+
+class BipartiteEdgeOut(BaseModel):
+    course: str
+    skill: str
+    selected: bool
+
+
+class ElectivesResponse(BaseModel):
+    greedy: SkillCoverOut
+    exact: SkillCoverOut
+    missing_prerequisites: list[str]
+    bipartite_edges: list[BipartiteEdgeOut]
+    all_skills: list[str]
+
+
+class ImpactRequest(BaseModel):
+    baseline_semesters: list[list[str]]
+    failed_courses: list[str] = Field(min_length=1)
+    max_courses: int | None = Field(default=7, ge=1, le=30)
+    max_credits: int | None = Field(default=22, ge=1, le=60)
+    start_term_parity: Literal["odd", "even"] = "odd"
+    use_parity: bool = True
+    use_coreqs: bool = True
+    forced_courses: list[str] = Field(default_factory=list)
+    passed: list[str] = Field(default_factory=list)
+    allow_elective_substitution: bool = False
+    algorithm: Literal["branch_and_bound", "list_heuristic"] = "branch_and_bound"
+    time_limit_s: float = Field(default=5.0, ge=0.2, le=30.0)
+    custom_csv: str | None = None
+    custom_name: str = "CTĐT tải lên"
+    custom_institution: str = ""
+
+
+class AffectedCourseOut(BaseModel):
+    code: str
+    old_term: int
+    new_term: int
+
+
+class ImpactResponse(BaseModel):
+    failed_courses: list[str]
+    fail_term: int
+    baseline_semesters: int
+    new_semesters: int
+    delay_semesters: int
+    affected_courses: list[AffectedCourseOut]
+    new_schedule: ScheduleResponse
+    warning: str | None = None
+
+
+class PlanCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    curriculum_id: str
+    passed_courses: list[str] = Field(default_factory=list)
+    semesters: list[list[str]] = Field(default_factory=list)
+    notes: str = ""
+
+
+class PlanOut(BaseModel):
+    id: int
+    title: str
+    curriculum_id: str
+    passed_courses: list[str]
+    semesters: list[list[str]]
+    notes: str
+    created_at: str
+
+
+class PdfExportRequest(BaseModel):
+    title: str = "Lộ trình học tập CurriPath"
+    curriculum_id: str = "vju_cse"
+    semesters: list[list[str]]
+    passed: list[str] = Field(default_factory=list)
+    algorithm: str = "branch_and_bound"
+    total_semesters: int | None = None
+    student_name: str = ""
+    custom_csv: str | None = None
+    custom_name: str = "CTĐT tải lên"
+    custom_institution: str = ""
