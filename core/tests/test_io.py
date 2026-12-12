@@ -108,3 +108,51 @@ def test_validate_curriculum_catches_self_prereq_and_excess_group_quota() -> Non
     fields = {i.field for i in issues}
     assert "prereqs" in fields
     assert "elective_groups" in fields
+
+
+def test_io_edge_cases_and_validation_branches() -> None:
+    from curripath_core.io import curriculum_to_csv
+
+    with pytest.raises(CurriculumValidationError):
+        load_curriculum_csv("foo,bar\n1,2\n")
+
+    with pytest.raises(CurriculumValidationError):
+        load_curriculum_csv("code,name,credits\n\n   \n")
+
+    bad = (
+        "code,name,credits,prereqs,coreqs,parity,elective_group,skills,recommended_term\n"
+        "A,Course A,abc,,,weird,,ml,0\n"
+        "A,Dup A,3,,,,,ml,notint\n"
+        ",No Code,3,,,,,,\n"
+    )
+    with pytest.raises(CurriculumValidationError) as exc_info:
+        load_curriculum_csv(bad)
+    fields = {i.field for i in exc_info.value.issues}
+    assert {"credits", "parity", "recommended_term", "code"} <= fields
+
+    cur = Curriculum(
+        name="Edge",
+        institution="T",
+        courses=(
+            Course(code="A", name="", credits=0, prereqs=("A",), coreqs=("MISSING",)),
+        ),
+        elective_groups=(
+            ElectiveGroup(group_id="G1", required_count=-1),
+            ElectiveGroup(group_id="G1", required_count=1),
+        ),
+    )
+    issues = validate_curriculum(cur)
+    assert len(issues) >= 5
+
+    ok = Curriculum(
+        name="OK",
+        institution="T",
+        courses=(
+            Course(code="A", name="Alpha", credits=3, skills=("py",), recommended_term=1),
+            Course(code="E1", name="Elec 1", credits=3, prereqs=("A",), elective_group="G1", skills=("ai",)),
+        ),
+        elective_groups=(ElectiveGroup(group_id="G1", required_count=1),),
+    )
+    rt = load_curriculum_csv(curriculum_to_csv(ok))
+    assert len(rt.courses) == 2
+    assert rt.elective_groups[0].required_count == 1

@@ -32,10 +32,6 @@ def _term_parity(term: int, start_parity: TermParity) -> TermParity:
     return "even" if start_parity == "odd" else "odd"
 
 
-def _other_parity(p: TermParity) -> TermParity:
-    return "even" if p == "odd" else "odd"
-
-
 def _compute_gap(lb: int, ub: int | None) -> float | None:
     if ub is None:
         return None

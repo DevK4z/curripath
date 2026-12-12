@@ -253,3 +253,108 @@ def test_property_hu_optimal_on_random_forests(case: tuple[int, list[tuple[int, 
     assert hu.status == "optimal"
     _assert_valid_schedule(cur, hu.semesters, ScheduleConstraints(max_courses=k))
     assert hu.total_semesters == _solve_cpsat_unit(n, edges, k)
+
+
+def test_pure_bnb_k3_search_and_general_bnb_knapsack_and_coreq_sccs() -> None:
+    """Exercise pure B&B search tree (k=3 non-forest), Coffman-Graham k=3, and general B&B credit packing."""
+    # Classic k=3 non-forest where list heuristic can diverge from optimal and root_lb < ub
+    # 12 nodes with diamond / cross dependencies
+    edges = [
+        (0, 4), (0, 5), (1, 4), (1, 6), (2, 5), (2, 7),
+        (3, 8), (4, 9), (5, 9), (6, 10), (7, 10), (8, 11),
+        (9, 11), (10, 11),
+    ]
+    cur = _make_unit_curriculum(12, edges)
+    bb = schedule_branch_and_bound(cur, ScheduleConstraints(max_courses=3), time_limit_s=5.0)
+    assert bb.status == "optimal"
+    assert bb.total_semesters == _solve_cpsat_unit(12, edges, 3)
+
+    cg3 = schedule_coffman_graham(cur, max_courses=3)
+    _assert_valid_schedule(cur, cg3.semesters, ScheduleConstraints(max_courses=3))
+
+    # Non-forest should raise ValueError in Hu
+    with pytest.raises(ValueError):
+        schedule_hu(cur, max_courses=3)
+
+    # Pure unit B&B where list heuristic is suboptimal (k=3):
+    # Chain of length 4 (0->1->2->3) plus 5 parallel roots (4..8) where 4,5 feed 9,10,11 (length 2 each)
+    # and 6,7,8 are leaves with higher out_deg trap, ensuring root_lb < ub and deep search runs.
+    trap_edges = [
+        (0, 3), (0, 4), (0, 5),
+        (1, 3), (1, 4), (1, 6),
+        (2, 5), (2, 6),
+        (7, 8), (8, 9),
+        (3, 10), (4, 10), (5, 11), (6, 11), (10, 12), (11, 12),
+    ]
+    cur_trap = _make_unit_curriculum(13, trap_edges)
+    bb_trap = schedule_branch_and_bound(cur_trap, ScheduleConstraints(max_courses=3), time_limit_s=5.0)
+    assert bb_trap.status == "optimal"
+    assert bb_trap.total_semesters == _solve_cpsat_unit(13, trap_edges, 3)
+    _assert_valid_schedule(cur_trap, bb_trap.semesters, ScheduleConstraints(max_courses=3))
+
+    # K_{4,4,4} layered complete bipartite DAG (12 nodes, k=3): root_lb=4 < OPT=6 -> exercises full IDA* search
+    k444_edges = [(i, j) for i in range(4) for j in range(4, 8)] + [
+        (i, j) for i in range(4, 8) for j in range(8, 12)
+    ]
+    cur_k444 = _make_unit_curriculum(12, k444_edges)
+    bb_k444 = schedule_branch_and_bound(cur_k444, ScheduleConstraints(max_courses=3), time_limit_s=5.0)
+    assert bb_k444.status == "optimal"
+    assert bb_k444.total_semesters == 6
+    assert bb_k444.total_semesters == _solve_cpsat_unit(12, k444_edges, 3)
+    assert bb_k444.nodes_explored > 1
+
+    # General B&B credit-packing trap: 6 independent courses with credits [4, 3, 3, 2, 2, 2] (sum=16, L=8)
+    # Optimal packing into 2 terms of 8 credits: {4,2,2} and {3,3,2}.
+    # Greedy descending credits picks {4,3} (7cr), then {3,2,2} (7cr), then {2} -> 3 terms!
+    # General B&B MUST find 2 terms (optimal)!
+    knap_cur = Curriculum(
+        name="Knapsack",
+        institution="T",
+        courses=(
+            Course(code="K1", name="K1", credits=4),
+            Course(code="K2", name="K2", credits=3),
+            Course(code="K3", name="K3", credits=3),
+            Course(code="K4", name="K4", credits=2),
+            Course(code="K5", name="K5", credits=2),
+            Course(code="K6", name="K6", credits=2),
+        ),
+    )
+    knap_c = ScheduleConstraints(max_credits=8)
+    heur_k = schedule_list_heuristic(knap_cur, knap_c)
+    bb_k = schedule_branch_and_bound(knap_cur, knap_c, time_limit_s=5.0)
+    assert heur_k.total_semesters == 3
+    assert bb_k.status == "optimal"
+    assert bb_k.total_semesters == 2
+    _assert_valid_schedule(knap_cur, bb_k.semesters, knap_c)
+
+    # Mutual coreq SCC with conflicting parity -> infeasible
+    cur_conflict = Curriculum(
+        name="CoConflict",
+        institution="T",
+        courses=(
+            Course(code="X", name="X", credits=3, coreqs=("Y",), parity="odd"),
+            Course(code="Y", name="Y", credits=3, coreqs=("X",), parity="even"),
+        ),
+    )
+    assert schedule_branch_and_bound(cur_conflict, ScheduleConstraints(max_courses=3)).status == "infeasible"
+
+    # Mutual coreq SCC with compatible parity -> scheduled together
+    cur_co = Curriculum(
+        name="CoOK",
+        institution="T",
+        courses=(
+            Course(code="X", name="X", credits=3, coreqs=("Y",), parity="odd"),
+            Course(code="Y", name="Y", credits=2, coreqs=("X",), parity="any"),
+            Course(code="Z", name="Z", credits=3, prereqs=("X",), parity="even"),
+        ),
+    )
+    co_res = schedule_branch_and_bound(cur_co, ScheduleConstraints(max_courses=2, max_credits=6))
+    assert co_res.status == "optimal"
+    assert set(co_res.semesters[0]) == {"X", "Y"}
+    assert co_res.semesters[1] == ("Z",)
+
+    # Empty remaining courses & invalid max_courses=0
+    assert schedule_unbounded(cur_co, passed={"X", "Y", "Z"}).total_semesters == 0
+    assert schedule_branch_and_bound(cur_co, ScheduleConstraints(max_courses=2), passed={"X", "Y", "Z"}).total_semesters == 0
+    assert schedule_branch_and_bound(cur_co, ScheduleConstraints(max_courses=0)).status == "infeasible"
+    assert schedule_list_heuristic(cur_co, ScheduleConstraints(max_credits=0)).status == "infeasible"
