@@ -229,9 +229,15 @@ def create_app(db_path: Path | None = None, data_dir: Path | None = None) -> Fas
         description="Hệ thống lập lộ trình học tập tối ưu theo quan hệ tiên quyết (Đề tài 05 - Toán rời rạc VJU)",
         version="1.0.0",
     )
+    cors_env = os.environ.get("CORS_ORIGINS", "*").strip()
+    allow_origins = (
+        ["*"]
+        if not cors_env or cors_env == "*"
+        else [o.strip() for o in cors_env.split(",") if o.strip()]
+    )
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=allow_origins,
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],

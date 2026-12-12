@@ -63,3 +63,17 @@ test('CurriPathApi downloads PDF as Blob', async () => {
   });
   assert.equal(blob.size, 5);
 });
+
+test('CurriPathApi normalizes trailing /api and /api/v1 in baseUrl', async () => {
+  const urls: string[] = [];
+  const fakeFetch: typeof fetch = async (input) => {
+    urls.push(String(input));
+    return new Response(JSON.stringify({ status: 'ok' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+  const api = new CurriPathApi('https://curripath-api.onrender.com/api/', fakeFetch);
+  await api.health();
+  assert.equal(urls[0], 'https://curripath-api.onrender.com/api/v1/health');
+});

@@ -205,20 +205,72 @@ export function formatApiError(err: unknown): string {
   return 'Đã xảy ra lỗi không xác định khi kết nối máy chủ.';
 }
 
-const DEFAULT_BASE_URL =
-  typeof import.meta !== 'undefined' &&
-  (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL
-    ? (import.meta as unknown as { env: Record<string, string> }).env.VITE_API_BASE_URL
-    : '';
+const API_URL_STORAGE_KEY = 'curripath_api_url';
+
+export function normalizeBaseUrl(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/api(?:\/v1)?$/i, '');
+}
+
+function resolveInitialBaseUrl(): string {
+  if (typeof window !== 'undefined') {
+    const param = new URLSearchParams(window.location.search).get('api');
+    if (param && param.trim()) {
+      const cleaned = normalizeBaseUrl(param);
+      try {
+        window.localStorage.setItem(API_URL_STORAGE_KEY, cleaned);
+      } catch {
+        // Ignore storage restrictions
+      }
+      return cleaned;
+    }
+    try {
+      const stored = window.localStorage.getItem(API_URL_STORAGE_KEY);
+      if (stored && stored.trim()) return normalizeBaseUrl(stored);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+  const envUrl =
+    typeof import.meta !== 'undefined' &&
+    (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL
+      ? (import.meta as unknown as { env: Record<string, string> }).env.VITE_API_BASE_URL
+      : '';
+  return normalizeBaseUrl(envUrl);
+}
 
 export class CurriPathApi {
   private baseUrl: string;
   private fetchImpl: typeof fetch;
   private token: string | null = null;
 
-  constructor(baseUrl: string = DEFAULT_BASE_URL, fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis)) {
-    this.baseUrl = baseUrl.replace(/\/+$/, '');
+  constructor(
+    baseUrl: string = resolveInitialBaseUrl(),
+    fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
+  ) {
+    this.baseUrl = normalizeBaseUrl(baseUrl);
     this.fetchImpl = fetchImpl;
+  }
+
+  setBaseUrl(url: string): void {
+    this.baseUrl = normalizeBaseUrl(url);
+    if (typeof window !== 'undefined') {
+      try {
+        if (this.baseUrl) {
+          window.localStorage.setItem(API_URL_STORAGE_KEY, this.baseUrl);
+        } else {
+          window.localStorage.removeItem(API_URL_STORAGE_KEY);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }
+
+  getBaseUrl(): string {
+    return this.baseUrl;
   }
 
   setToken(token: string | null): void {

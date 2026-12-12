@@ -27,6 +27,7 @@ export default function App() {
   });
   const [activeTab, setActiveTab] = useState<ActiveTab>('curriculum');
   const [backendOnline, setBackendOnline] = useState(true);
+  const [apiUrlInput, setApiUrlInput] = useState(() => apiClient.getBaseUrl());
   const [user, setUser] = useState<UserInfo | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
 
@@ -220,6 +221,31 @@ export default function App() {
         onOpenAuth={() => setAuthOpen(true)}
         onLogout={handleLogout}
       />
+
+      {!backendOnline && (
+        <div className="notice-amber px-4 py-2 text-xs flex flex-wrap items-center gap-2 border-b border-amber-500/40">
+          <span>
+            <b>Chưa kết nối được CurriPath API</b> (nếu mới mở máy chủ Render miễn phí có thể cần ~30–50 giây để đánh thức, hoặc nhập địa chỉ API):
+          </span>
+          <input
+            type="url"
+            value={apiUrlInput}
+            onChange={(e) => setApiUrlInput(e.target.value)}
+            placeholder="https://curripath-api.onrender.com"
+            className="h-7 px-2 rounded-md border border-amber-500/50 bg-[var(--bg-panel)] text-[var(--text-primary)] text-xs min-w-[240px]"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              apiClient.setBaseUrl(apiUrlInput);
+              void loadCatalog();
+            }}
+            className="notice-action h-7 px-3 rounded-md text-xs font-semibold"
+          >
+            Kết nối lại
+          </button>
+        </div>
+      )}
 
       {activeTab === 'curriculum' && (
         <CurriculumTab

@@ -3,6 +3,10 @@
 > **Đề tài 05 (`★★★☆`) — Học phần Toán rời rạc, Trường Đại học Việt Nhật (VJU), ĐHQGHN**
 > Kiến trúc 3 tầng độc lập (`core/` thuần Python · `api/` FastAPI + SQLite + PDF · `frontend/` React 19 + Cytoscape.js kế thừa hệ giao diện Dark/Light từ CodeLens) kèm chứng minh hình thức **Lean 4** và bộ thực nghiệm **N1–N3**.
 
+- **Web App (GitHub Pages):** https://devk4z.github.io/curripath/
+- **Triển khai Backend (1-click Render Blueprint):** [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/DevK4z/curripath)
+  > Sau khi Render tạo xong dịch vụ (`https://<service>.onrender.com`), gắn biến repository `VITE_API_BASE_URL` bằng lệnh `gh variable set VITE_API_BASE_URL --body "https://<service>.onrender.com" -R DevK4z/curripath` và chạy lại workflow **Deploy to GitHub Pages** (hoặc dán thẳng URL API vào thanh kết nối trên giao diện web).
+
 ---
 
 ## Tính năng chính (F1–F6)
